@@ -169,20 +169,13 @@ def evaluate(p, cfg, rc, split_ts, build, mode) -> Dict[str, Any]:
     return res
 
 
-def main():
-    warnings.filterwarnings("ignore")
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--data", required=True)
-    ap.add_argument("--now", required=True)
-    ap.add_argument("--out", default="cross_lab.json")
-    a = ap.parse_args()
-    now = datetime.fromisoformat(a.now)
+def run_study(data_dir: str, now: datetime, log=print) -> Dict[str, Any]:
     out: Dict[str, Any] = {"strategy_version": STRATEGY_VERSION, "generated_at": datetime.utcnow().isoformat() + "Z",
                            "protocol": (__doc__ or "").strip(), "instruments": {}, "results": {}}
     for sym, inst in INSTRUMENTS.items():
         rc = replace(RiskConfig(), spread=inst["spread"], slippage=inst["slippage"], max_spread=inst["max_spread"],
                      swap_long=0.0, swap_short=0.0)
-        frames, quality = load(a.data, inst, now)
+        frames, quality = load(data_dir, inst, now)
         out["instruments"][sym] = {**inst, "risk_config": asdict(rc), "quality": quality,
                                    "h1": [str(frames["H1"][0].timestamp.iloc[0]), str(frames["H1"][0].timestamp.iloc[-1])]}
         for name, (tf, build, mode) in STRATEGIES.items():
@@ -190,9 +183,9 @@ def main():
             r = evaluate(p, cfg, rc, split, build, mode)
             out["results"].setdefault(name, {})[sym] = r
             t = r["test"]
-            print(f"{sym} {name:15s} TRAIN n={r['train']['trades']} exp={r['train']['expectancy_r']} | TEST n={t['trades']} "
-                  f"exp={t['expectancy_r']} ci={t['expectancy_r_ci95']} dd={t['max_drawdown_pct']}% | ctrl p90={r['control_test']['p90']} "
-                  f"| PASS={r['acceptance']['passed']}", flush=True)
+            log(f"{sym} {name:15s} TRAIN n={r['train']['trades']} exp={r['train']['expectancy_r']} | TEST n={t['trades']} "
+                f"exp={t['expectancy_r']} ci={t['expectancy_r_ci95']} dd={t['max_drawdown_pct']}% | ctrl p90={r['control_test']['p90']} "
+                f"| PASS={r['acceptance']['passed']}")
 
     summary = {}
     for name, per in out["results"].items():
@@ -209,7 +202,18 @@ def main():
         for r in per.values():
             r.pop("_returns", None)
     out["summary"] = summary
-    print(json.dumps(summary, indent=1))
+    return out
+
+
+def main():
+    warnings.filterwarnings("ignore")
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--data", required=True)
+    ap.add_argument("--now", required=True)
+    ap.add_argument("--out", default="cross_lab.json")
+    a = ap.parse_args()
+    out = run_study(a.data, datetime.fromisoformat(a.now), log=lambda m: print(m, flush=True))
+    print(json.dumps(out["summary"], indent=1))
     with open(a.out, "w") as f:
         json.dump(out, f, indent=2, default=str)
 

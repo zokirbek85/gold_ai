@@ -100,13 +100,18 @@ def daily_summary_text(db, now: Optional[datetime] = None) -> str:
         lines.append(f"Signal natijalari (30 kun): {perf['trades']} ta, win {_f(perf.get('win_rate'), 0)}%, "
                      f"o'rtacha {_f(perf.get('expectancy_r'))}R")
     try:
-        from services.shadow import performance as shadow_perf
-        sp = shadow_perf(db, "squeeze_trend")
-        fwd = sp["forward"]
-        line = f"Shadow squeeze\\_trend (savdo qilinmaydi): {sp['acceptance']['progress']} natija"
-        if fwd.get("trades"):
-            line += f", o'rtacha {_f(fwd.get('expectancy_r'))}R"
-        lines += ["", line]
+        from services.shadow import streams_report
+        rep = streams_report(db)
+        by = {}
+        for st in rep["streams"]:
+            by[st["status"]] = by.get(st["status"], 0) + 1
+        best = max(rep["streams"], key=lambda x: x["forward"]["trades"], default=None)
+        lines += ["", f"*Strategiya oqimlari:* {by.get('paper', 0)} paper · {by.get('shadow', 0)} shadow · "
+                      f"{by.get('demoted', 0)} chiqarilgan",
+                  f"Paper portfel: {rep['paper_portfolio']['trades']} savdo, {rep['paper_portfolio']['return_pct']:+.2f}%"]
+        if best and best["forward"]["trades"]:
+            lines.append(f"Eng ko'p forward natija: {best['symbol']} {md(best['strategy'])} — {best['progress']}, "
+                         f"{_f(best['forward'].get('expectancy_r'))}R")
     except Exception:
         db.rollback()
     bad = [k for k, v in wd["checks"].items() if not v.get("ok", True)]

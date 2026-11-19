@@ -44,8 +44,9 @@ def _add_missing_columns() -> None:
     migration. Additive only: never drops or changes a column."""
     from sqlalchemy import inspect, text
     import models.signal
+    import models.shadow
     insp = inspect(engine)
-    for table in (models.signal.Signal.__table__,):
+    for table in (models.signal.Signal.__table__, models.shadow.ShadowSignal.__table__):
         if not insp.has_table(table.name):
             continue
         existing = {c["name"] for c in insp.get_columns(table.name)}
@@ -56,6 +57,10 @@ def _add_missing_columns() -> None:
             with engine.begin() as conn:
                 conn.execute(text(ddl))
             log.info("Schema: added column %s.%s", table.name, col.name)
+    # rows written before the engine column existed: v2 decides on H4 since 2026-10-22, everything else is legacy
+    with engine.begin() as conn:
+        conn.execute(text("UPDATE signals SET engine = CASE WHEN timeframe = '240' AND created_at >= '2026-10-22' "
+                          "THEN 'v2' ELSE 'legacy' END WHERE engine IS NULL"))
 
 
 def _create_tables() -> None:
@@ -70,6 +75,7 @@ def _create_tables() -> None:
     import models.paper  # additive tables: paper_accounts, paper_trades
     import models.shadow  # additive table: shadow_signals
     import models.broker  # additive table: broker_quotes
+    import models.system  # additive tables: system_state, downtime, strategy_streams, research_runs
     Base.metadata.create_all(bind=engine)
     _add_missing_columns()
 
@@ -304,14 +310,61 @@ def watchdog_status():
     return out
 
 
-@app.get("/api/v1/shadow/performance", tags=["Shadow"])
-def shadow_performance(strategy: str = "squeeze_trend"):
-    """Forward (never traded) results of a candidate strategy vs its pre-registered acceptance."""
+@app.get("/api/v1/shadow/streams", tags=["Shadow"])
+def shadow_streams():
+    """Every (strategy × instrument) stream: status (shadow/paper/demoted), forward results, promotion criteria."""
     from database import SessionLocal
-    from services.shadow import performance
+    from services.shadow import streams_report
     db = SessionLocal()
     try:
-        return performance(db, strategy)
+        return streams_report(db)
+    finally:
+        db.close()
+
+
+@app.get("/api/v1/shadow/stream-performance", tags=["Shadow"])
+def shadow_stream_performance(strategy: str = "trend_pullback", symbol: str = "XAUUSD"):
+    """One stream: backtest history (learning, not used for decisions) + forward results, labelled separately."""
+    from database import SessionLocal
+    from services.shadow import stream_performance
+    db = SessionLocal()
+    try:
+        return stream_performance(db, strategy, symbol)
+    finally:
+        db.close()
+
+
+@app.get("/api/v1/system/downtime", tags=["Health"])
+def system_downtime(days: int = 30):
+    """Periods the backend was not running (Mac asleep/off, crash) and the decisions that were missed live."""
+    from datetime import datetime, timedelta
+    from database import SessionLocal
+    from models.system import Downtime
+    db = SessionLocal()
+    try:
+        rows = db.query(Downtime).filter(Downtime.start >= datetime.utcnow() - timedelta(days=days)).order_by(Downtime.start.desc()).all()
+        return {"days": days, "periods": [{"start": r.start.isoformat(), "end": r.end.isoformat(), "minutes": r.minutes,
+                                           "market_minutes": r.market_minutes, "missed_h4_decisions": r.missed_h4_decisions}
+                                          for r in rows],
+                "total_market_minutes": sum(r.market_minutes for r in rows),
+                "total_missed_h4_decisions": sum(r.missed_h4_decisions for r in rows)}
+    finally:
+        db.close()
+
+
+@app.get("/api/v1/research/latest", tags=["Research"])
+def research_latest():
+    """Latest automatic weekly lab run (cross-asset, frozen strategies, random control)."""
+    import json as _json
+    from database import SessionLocal
+    from models.system import ResearchRun
+    db = SessionLocal()
+    try:
+        r = db.query(ResearchRun).order_by(ResearchRun.created_at.desc()).first()
+        if not r:
+            return {"status": "none", "note": "Haftalik laboratoriya hali ishlamagan (yakshanba 02:00 UTC)"}
+        return {"id": r.id, "created_at": r.created_at.isoformat(), "status": r.status, "error": r.error,
+                "summary": _json.loads(r.summary) if r.summary else None}
     finally:
         db.close()
 

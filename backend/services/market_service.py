@@ -79,7 +79,7 @@ def _parse_td_dt(dt_str: str) -> Optional[datetime]:
         return None
 
 
-def fetch_twelvedata(symbol: str, interval: str, outputsize: int = 200) -> List[Dict[str, Any]]:
+def fetch_twelvedata(symbol: str, interval: str, outputsize: int = 200, end_date: Optional[str] = None) -> List[Dict[str, Any]]:
     """Fetch OHLCV from Twelvedata REST API. Returns sorted ascending."""
     api_key = _get_api_key()
     if not api_key:
@@ -98,6 +98,7 @@ def fetch_twelvedata(symbol: str, interval: str, outputsize: int = 200) -> List[
                     "apikey": api_key,
                     "format": "JSON",
                     "timezone": "UTC",
+                    **({"end_date": end_date} if end_date else {}),
                 },
             )
         data = resp.json()

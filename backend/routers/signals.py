@@ -54,6 +54,7 @@ class SignalOut(BaseModel):
     exit_price: Optional[float] = None
     exit_time: Optional[datetime] = None
     resolution_tf: Optional[str] = None
+    engine: Optional[str] = None
 
     class Config:
         from_attributes = True
@@ -258,6 +259,7 @@ def _generate_legacy(payload: GenerateSignalIn, db: Session) -> Dict[str, Any]:
     result = enrich_signal(result, payload.account_balance)
 
     sig = Signal(
+        engine="legacy",
         symbol=result["symbol"],
         timeframe=result["timeframe"],
         signal_type=result["signal_type"],
@@ -301,11 +303,21 @@ def signal_performance(
     symbol: Optional[str] = "XAUUSD",
     timeframe: Optional[str] = None,
     days: Optional[int] = Query(None, ge=1, le=3650),
+    engine: Optional[str] = Query(None, pattern="^(v2|legacy)$"),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
     """Measured results of stored BUY/SELL signals (R after costs, by TF/side/session/confidence)."""
     from services.signal_outcomes import performance
-    return performance(db, symbol=symbol, days=days, timeframe=timeframe)
+    out = performance(db, symbol=symbol, days=days, timeframe=timeframe, engine=engine)
+    if engine:
+        from models.signal import Signal
+        q = db.query(Signal).filter(Signal.engine == engine)
+        if symbol:
+            q = q.filter(Signal.symbol == symbol)
+        out["decisions"] = q.count()     # including NO TRADE: shows the engine is deciding at all
+        last = q.order_by(Signal.created_at.desc()).first()
+        out["last_decision"] = last.created_at.isoformat() if last else None
+    return out
 
 
 @router.post("/outcomes/resolve")
@@ -319,6 +331,7 @@ def resolve_outcomes(db: Session = Depends(get_db)) -> Dict[str, Any]:
 def list_signals(
     symbol: Optional[str] = None,
     timeframe: Optional[str] = None,
+    engine: Optional[str] = None,
     limit: int = Query(50, le=200),
     db: Session = Depends(get_db),
 ) -> List[Signal]:
@@ -327,6 +340,8 @@ def list_signals(
         q = q.filter(Signal.symbol == symbol)
     if timeframe:
         q = q.filter(Signal.timeframe == timeframe)
+    if engine:
+        q = q.filter(Signal.engine == engine)
     return q.limit(limit).all()
 
 

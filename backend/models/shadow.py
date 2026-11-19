@@ -28,6 +28,7 @@ class ShadowSignal(Base):
     regime = Column(String(30), nullable=True)
     context_trend = Column(String(10), nullable=True)
     details = Column(Text, nullable=True)
+    mode = Column(String(10), nullable=True)                # stream status when the signal was made: shadow | paper
     created_at = Column(DateTime, default=_utcnow)
     # outcome (same rules as strategy.backtest.simulate: next-bar-open fill, SL first, 48-bar time exit)
     status = Column(String(20), default="open", index=True)   # open | closed | not_filled

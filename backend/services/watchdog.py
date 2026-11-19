@@ -16,7 +16,7 @@ from __future__ import annotations
 import logging
 import threading
 from datetime import datetime, timedelta, timezone
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Callable, Dict, Optional, Tuple
 
 log = logging.getLogger(__name__)
 
@@ -76,6 +76,62 @@ def record_job_result(job: str, ok: bool, error: str = "") -> None:
             _job_last_error[job] = error[:200]
 
 
+# ── downtime (the backend itself was not running) ────────────────────────────
+
+HEARTBEAT_KEY = "watchdog:heartbeat"
+DOWNTIME_MIN = timedelta(minutes=10)
+
+
+def _market_minutes(start: datetime, end: datetime) -> Tuple[int, int]:
+    """(minutes while spot gold was open, H4 closes in (start, end] while open)."""
+    mins, t = 0, start
+    while t < end:
+        if not market_paused(t):
+            mins += 1
+        t += timedelta(minutes=1)
+    h4, t = 0, start.replace(minute=0, second=0, microsecond=0) + timedelta(hours=1)
+    while t <= end:
+        if t.hour % 4 == 0 and not market_paused(t - timedelta(minutes=1)):
+            h4 += 1
+        t += timedelta(hours=1)
+    return mins, h4
+
+
+def check_downtime(now: datetime, db_factory: Callable, notify: Callable[[str], Any]) -> Optional[Dict[str, Any]]:
+    """Persisted heartbeat → detects sleep/shutdown/crash gaps after the fact and records them."""
+    from models.system import Downtime, SystemState
+    db = db_factory()
+    try:
+        hb = db.get(SystemState, HEARTBEAT_KEY)
+        last = datetime.fromisoformat(hb.value) if hb and hb.value else None
+        gap = None
+        if last is not None and now - last > DOWNTIME_MIN:
+            mm, h4 = _market_minutes(last, now)
+            row = Downtime(start=last, end=now, minutes=int((now - last).total_seconds() // 60),
+                           market_minutes=mm, missed_h4_decisions=h4)
+            db.add(row)
+            gap = {"start": last.isoformat(), "end": now.isoformat(), "minutes": row.minutes,
+                   "market_minutes": mm, "missed_h4_decisions": h4}
+        if hb is None:
+            db.add(SystemState(key=HEARTBEAT_KEY, value=now.isoformat()))
+        else:
+            hb.value = now.isoformat()
+        db.commit()
+    finally:
+        db.close()
+    if gap and gap["market_minutes"] >= 10:
+        h, m = divmod(gap["minutes"], 60)
+        msg = (f"⏸ *Tizim {h} soat {m} daqiqa ishlamadi* ({last:%d.%m %H:%M}–{now:%H:%M} UTC)\n"
+               f"Bozor ochiq bo'lgan vaqt: {gap['market_minutes']} daqiqa · o'tkazib yuborilgan H4 qarorlari: "
+               f"{gap['missed_h4_decisions']}\nShadow oqimlari o'tkazib yuborilgan shamlarni qayta hisoblaydi; "
+               "jonli champion qarorlari tiklanmaydi. Sabab odatda: Mac uxlagan/o'chgan yoki Docker to'xtagan.")
+        try:
+            notify(msg)
+        except Exception:
+            log.exception("downtime notify failed")
+    return gap
+
+
 # ── checks ───────────────────────────────────────────────────────────────────
 
 def _check_price(now: datetime) -> Optional[str]:
@@ -127,6 +183,10 @@ def run_checks(now: Optional[datetime] = None, db_factory: Optional[Callable] = 
     if notify is None:
         from services.telegram_service import broadcast as notify
 
+    try:
+        check_downtime(now, db_factory, notify)
+    except Exception:
+        log.exception("downtime check failed")
     paused = market_paused(now) or _recently_reopened(now)
     results: Dict[str, Optional[str]] = {"jobs": _check_jobs()}
     if not paused:

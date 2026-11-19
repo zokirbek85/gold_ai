@@ -290,8 +290,10 @@ def _conf_bucket(c: Optional[float]) -> str:
 
 
 def performance(db: Session, symbol: Optional[str] = None, days: Optional[int] = None,
-                timeframe: Optional[str] = None) -> Dict[str, Any]:
+                timeframe: Optional[str] = None, engine: Optional[str] = None) -> Dict[str, Any]:
     q = db.query(Signal).filter(Signal.signal_type.in_(["BUY", "SELL"]))
+    if engine:
+        q = q.filter(Signal.engine == engine)
     if symbol:
         q = q.filter(Signal.symbol == symbol)
     if timeframe:

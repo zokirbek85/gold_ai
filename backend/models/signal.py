@@ -54,6 +54,7 @@ class Signal(Base):
     resolved_at        = Column(DateTime, nullable=True)
     resolution_tf      = Column(String(10), nullable=True)   # bar timeframe used to walk the path ("5"/"60"/"paper")
     data_gap           = Column(Boolean, nullable=True)
+    engine             = Column(String(10), nullable=True)   # v2 | legacy (which engine produced the row)
 
     __table_args__ = (
         Index("ix_signal_symbol_tf_created", "symbol", "timeframe", "created_at"),

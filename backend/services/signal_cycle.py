@@ -103,7 +103,7 @@ def run_v2(db: Session, symbol: str = "XAUUSD", account_balance: float = 10000.0
         sig_id, created = last.id, last.created_at
     else:
         cols = {c.name for c in Signal.__table__.columns}
-        row = Signal(**{k: v for k, v in view.items() if k in cols and k not in ("id", "created_at")})
+        row = Signal(**{k: v for k, v in view.items() if k in cols and k not in ("id", "created_at")}, engine="v2")
         db.add(row)
         db.commit()
         db.refresh(row)

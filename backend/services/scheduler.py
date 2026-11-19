@@ -195,14 +195,41 @@ def _shadow() -> None:
     from services import shadow
     db = SessionLocal()
     try:
-        r = shadow.run(db)
-        if r.get("status") != "ok" or any(v.get("action") in ("BUY", "SELL") for v in r.get("strategies", {}).values()):
-            log.info("Shadow: %s", r)
-        shadow.resolve(db)
+        r = shadow.run_all(db)
+        sig = {k: v for k, v in r.items() if isinstance(v, dict) and v.get("signals")}
+        if sig or r.get("review"):
+            log.info("Streams: signals=%s review=%s open=%s", sig, r.get("review"), r.get("open"))
     except Exception:
         db.rollback()
         log.exception("Shadow run failed")
         raise
+    finally:
+        db.close()
+
+
+def _history_build() -> None:
+    """Deep H1 history (2020→) + backtest replay of every stream; no-op once complete."""
+    from database import SessionLocal
+    from services import shadow
+    db = SessionLocal()
+    try:
+        r = shadow.build_history(db)
+        if any(v for k, v in r.items() if k != "downloaded") or any((r.get("downloaded") or {}).values()):
+            log.info("History build: %s", r)
+    except Exception:
+        db.rollback()
+        log.exception("History build failed")
+        raise
+    finally:
+        db.close()
+
+
+def _weekly_research() -> None:
+    from database import SessionLocal
+    from services.research_runner import run
+    db = SessionLocal()
+    try:
+        run(db)
     finally:
         db.close()
 
@@ -232,7 +259,8 @@ def init_scheduler() -> BackgroundScheduler:
     import os
     from apscheduler.triggers.cron import CronTrigger
     # Twelvedata free tier ≈ 800 requests/day: candles 3×96 + paper M5 ≤288 + cycle 2×24
-    # + signal outcomes ≤48 (M5, only while a recent signal is unresolved) + M5 collect 8 + shadow H1 24 ≈ 704/day
+    # + signal outcomes ≤48 + M5 collect 8 + stream H1 4×24 ≈ 776/day worst case (measured ≈ 250/day);
+    # weekly research ≈ 40 on Sunday (market closed, most jobs idle)
     _scheduler.add_job(_tracked("candles", _refresh_candles), IntervalTrigger(minutes=int(os.getenv("CANDLE_REFRESH_MINUTES", "15"))),
                        id="candles", max_instances=1, replace_existing=True)
     if os.getenv("SIGNAL_CYCLE_ENABLED", "true").lower() in ("1", "true", "yes"):
@@ -250,6 +278,15 @@ def init_scheduler() -> BackgroundScheduler:
     if os.getenv("SHADOW_ENABLED", "true").lower() in ("1", "true", "yes"):
         _scheduler.add_job(_tracked("shadow", _shadow), CronTrigger(minute=2), id="shadow",
                            max_instances=1, replace_existing=True)
+    if os.getenv("SHADOW_ENABLED", "true").lower() in ("1", "true", "yes"):
+        from datetime import datetime as _dt, timedelta as _td
+        _scheduler.add_job(_tracked("history_build", _history_build), IntervalTrigger(hours=6), id="history_build",
+                           max_instances=1, replace_existing=True, next_run_time=_dt.utcnow() + _td(minutes=3))
+    if os.getenv("WEEKLY_RESEARCH_ENABLED", "true").lower() in ("1", "true", "yes"):
+        # Sunday 02:00 UTC — market closed; ~40 Twelvedata requests, a few minutes of CPU
+        _scheduler.add_job(_tracked("weekly_research", _weekly_research),
+                           CronTrigger(day_of_week="sun", hour=2, minute=0), id="weekly_research",
+                           max_instances=1, replace_existing=True, misfire_grace_time=6 * 3600)
     _scheduler.add_job(_tracked("m5_collect", _collect_m5), IntervalTrigger(hours=3), id="m5_collect",
                        max_instances=1, replace_existing=True)
     _scheduler.add_job(_watchdog, IntervalTrigger(minutes=2), id="watchdog", max_instances=1, replace_existing=True)
