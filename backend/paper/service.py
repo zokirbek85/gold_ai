@@ -34,9 +34,15 @@ BAR_MINUTES = 5
 
 def _cfg() -> Dict[str, float]:
     f = lambda k, d: float(os.getenv(k, d))  # noqa: E731
+    # Operator overrides may tighten a guardrail, never relax the fixed policy.
     return {"enabled": os.getenv("PAPER_TRADING_ENABLED", "true").lower() in ("1", "true", "yes"),
-            "start_balance": f("PAPER_START_BALANCE", 10000), "max_open": int(f("PAPER_MAX_OPEN", 1)),
-            "daily_loss_pct": f("PAPER_DAILY_LOSS_PCT", 2.0), "max_dd_pct": f("PAPER_MAX_DD_PCT", 10.0)}
+            "start_balance": f("PAPER_START_BALANCE", 500),
+            "max_open": min(1, int(f("PAPER_MAX_OPEN", 1))),
+            "daily_loss_pct": min(1.0, f("PAPER_DAILY_LOSS_PCT", 1.0)),
+            "weekly_loss_pct": min(3.0, f("PAPER_WEEKLY_LOSS_PCT", 3.0)),
+            "max_dd_pct": min(8.0, f("PAPER_MAX_DD_PCT", 8.0)),
+            "max_trades_per_day": min(5, int(f("PAPER_MAX_TRADES_PER_DAY", 5))),
+            "max_consecutive_losses": min(3, int(f("PAPER_MAX_CONSECUTIVE_LOSSES", 3)))}
 
 
 def _now() -> datetime:
@@ -81,6 +87,17 @@ def _limits_block(db: Session, acc: PaperAccount, cfg: Dict[str, float], now: da
     today = sum(t.pnl_usd or 0 for t in _closed(db, acc) if t.exit_time and t.exit_time >= day0)
     if today <= -cfg["daily_loss_pct"] / 100 * acc.balance:
         return "DAILY_LOSS_LIMIT"
+    week0 = (now - timedelta(days=now.weekday())).replace(hour=0, minute=0, second=0, microsecond=0)
+    this_week = sum(t.pnl_usd or 0 for t in _closed(db, acc) if t.exit_time and t.exit_time >= week0)
+    if this_week <= -cfg["weekly_loss_pct"] / 100 * acc.balance:
+        return "WEEKLY_LOSS_LIMIT"
+    daily_count = db.query(PaperTrade).filter(PaperTrade.account_id == acc.id,
+        PaperTrade.signal_time >= day0).count()
+    if daily_count >= cfg["max_trades_per_day"]:
+        return "MAX_DAILY_TRADES"
+    recent = _closed(db, acc)[-cfg["max_consecutive_losses"]:]
+    if len(recent) >= cfg["max_consecutive_losses"] and all((t.pnl_usd or 0) < 0 for t in recent):
+        return "CONSECUTIVE_LOSS_LIMIT"
     if acc.peak_balance and (acc.peak_balance - acc.balance) / acc.peak_balance * 100 >= cfg["max_dd_pct"]:
         acc.halted, acc.halt_reason = True, f"Max drawdown {cfg['max_dd_pct']}% reached"
         db.commit()
@@ -100,7 +117,7 @@ def submit_signal(db: Session, sig: Dict[str, Any], now: Optional[datetime] = No
     if blocked:
         return {"status": "rejected", "reason": blocked}
     d = sig["decision"]
-    rc = RiskConfig()
+    rc = RiskConfig(risk_pct=0.25)
     hm = (sig.get("strategy_health") or {}).get("risk_multiplier", 1.0) or 1.0
     from dataclasses import replace
     pos = position_size(acc.balance, d["risk"] + (d.get("cost") or 0) / 2, replace(rc, risk_pct=rc.risk_pct * hm))

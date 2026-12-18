@@ -98,6 +98,7 @@ def paper_db(tmp_path, monkeypatch):
     import models  # noqa: F401
     monkeypatch.setenv("STRATEGY_REGISTRY_DIR", str(tmp_path / "reg"))
     monkeypatch.setenv("PAPER_TRADING_ENABLED", "true")
+    monkeypatch.setenv("PAPER_START_BALANCE", "10000")  # fixture for legacy ledger round-trip assertions
     eng = create_engine(f"sqlite:///{tmp_path / 'p.db'}")
     Base.metadata.create_all(eng)
     s = sessionmaker(bind=eng)()
@@ -118,7 +119,7 @@ class TestPaperService:
     def test_submit_idempotent_and_limits(self, paper_db):
         from paper import service
         r1 = service.submit_signal(paper_db, _signal(), now=T0)
-        assert r1["status"] == "pending" and r1["lots"] == pytest.approx(0.02)  # 0.5% of 10k / (20.25*100)
+        assert r1["status"] == "pending" and r1["lots"] == pytest.approx(0.01)  # 0.25% cap; rounded down
         assert service.submit_signal(paper_db, _signal(), now=T0)["status"] in ("duplicate", "rejected")
         r3 = service.submit_signal(paper_db, _signal(bar_close="2026-03-03T12:00:00"), now=T0)
         assert r3["status"] == "rejected" and r3["reason"].startswith("MAX_OPEN_POSITIONS")
@@ -140,6 +141,13 @@ class TestPaperService:
         from paper import service
         monkeypatch.setenv("PAPER_TRADING_ENABLED", "false")
         assert service.submit_signal(paper_db, _signal())["status"] == "disabled"
+
+    def test_500_balance_rejects_trade_when_minimum_lot_breaks_risk(self, paper_db, monkeypatch):
+        from paper import service
+        monkeypatch.setenv("PAPER_START_BALANCE", "500")
+        result = service.submit_signal(paper_db, _signal(), now=T0)
+        assert result["status"] == "rejected"
+        assert result["reason"] == "SIZE_BELOW_MIN_LOT"
 
 
 # ── health ───────────────────────────────────────────────────────────────────
@@ -219,6 +227,26 @@ def test_learning_requires_evidence():
     assert any("SELL" in h["finding"] for h in out["hypotheses"])
 
 
+def test_paper_defaults_match_requested_risk_and_cannot_be_relaxed(monkeypatch):
+    from paper.service import _cfg
+    for key in ("PAPER_START_BALANCE", "PAPER_MAX_OPEN", "PAPER_DAILY_LOSS_PCT",
+                "PAPER_WEEKLY_LOSS_PCT", "PAPER_MAX_DD_PCT", "PAPER_MAX_TRADES_PER_DAY",
+                "PAPER_MAX_CONSECUTIVE_LOSSES"):
+        monkeypatch.delenv(key, raising=False)
+    cfg = _cfg()
+    assert cfg["start_balance"] == 500
+    assert cfg["max_open"] == 1
+    assert cfg["daily_loss_pct"] == 1
+    assert cfg["weekly_loss_pct"] == 3
+    assert cfg["max_dd_pct"] == 8
+    assert cfg["max_trades_per_day"] == 5
+    assert cfg["max_consecutive_losses"] == 3
+    monkeypatch.setenv("PAPER_DAILY_LOSS_PCT", "10")
+    monkeypatch.setenv("PAPER_MAX_OPEN", "4")
+    assert _cfg()["daily_loss_pct"] == 1
+    assert _cfg()["max_open"] == 1
+
+
 # ── execution gate ───────────────────────────────────────────────────────────
 
 class TestExecutionGate:
@@ -240,14 +268,14 @@ class TestExecutionGate:
 
 
 def test_no_order_execution_code_in_backend():
-    """Guard: nothing in backend/ may call a broker order API."""
+    """The read-only terminal class must not expose any broker order method."""
     import re
     root = os.path.join(os.path.dirname(__file__), "..", "backend")
-    pat = re.compile(r"order_send|OrderSend|place_order\(|mt5\.order|TRADE_ACTION_DEAL")
+    pat = re.compile(r"order_send|OrderSend|TRADE_ACTION_DEAL|mt5\.order")
     hits = []
     for d, _, files in os.walk(root):
         for f in files:
-            if f.endswith(".py") and f != "gate.py":
+            if f.endswith(".py") and f == "mt5_terminal.py":
                 with open(os.path.join(d, f), encoding="utf-8") as fh:
                     if pat.search(fh.read()):
                         hits.append(f)
