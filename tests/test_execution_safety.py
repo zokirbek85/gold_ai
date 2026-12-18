@@ -72,6 +72,40 @@ class FakeGateway:
     def deal_history(self, since, until, symbol=None): return []
 
 
+class FakeTerminal:
+    def initialize(self, **kwargs): return True
+    def terminal_info(self): return {"connected": True}
+    def account_info(self): return {"equity": 500}
+    def symbol_select(self, symbol, enabled): return True
+    def symbol_info(self, symbol):
+        return {"name": symbol, "trade_tick_size": 0.01, "trade_tick_value": 0.001,
+                "volume_min": 0.01, "volume_step": 0.01, "volume_max": 10,
+                "point": 0.01, "digits": 2, "trade_contract_size": 100,
+                "trade_stops_level": 0}
+    def symbol_info_tick(self, symbol): return {"bid": 2000.0, "ask": 2000.1}
+    def positions_get(self, **kwargs): return ()
+    def history_deals_get(self, since, until): return ()
+
+
+def test_terminal_gateway_normalizes_runtime_spec(monkeypatch):
+    monkeypatch.setenv("MT5_READONLY_ENABLED", "true")
+    from execution.mt5_terminal import MT5TerminalGateway
+    gateway = MT5TerminalGateway(FakeTerminal())
+    assert gateway.connect()
+    snap = broker_snapshot(gateway)
+    assert snap["symbol_spec"]["trade_contract_size"] == 100
+    assert snap["symbol_spec"]["trade_tick_value_loss"] == 0.001
+
+
+def test_terminal_gateway_disabled_by_default(monkeypatch):
+    monkeypatch.delenv("MT5_READONLY_ENABLED", raising=False)
+    from execution.mt5_terminal import MT5TerminalGateway
+    gateway = MT5TerminalGateway(FakeTerminal())
+    assert not gateway.connect()
+    with pytest.raises(MT5Unavailable):
+        broker_snapshot(gateway)
+
+
 def test_mt5_snapshot_reads_spec_and_quote_and_fails_offline():
     assert broker_snapshot(FakeGateway())["spread_points"] == pytest.approx(10)
     with pytest.raises(MT5Unavailable):

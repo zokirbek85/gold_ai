@@ -11,6 +11,7 @@ from slowapi.errors import RateLimitExceeded
 
 from config import settings
 from database import engine, Base, SessionLocal
+from routers.execution import router as execution_router
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s — %(message)s")
 log = logging.getLogger(__name__)
@@ -292,6 +293,7 @@ app.include_router(ml_feedback_router, prefix="/api/v1", tags=["ML Feedback"])
 app.include_router(risk_router, prefix="/api/v1/risk", tags=["Risk Management"])
 app.include_router(paper_router, prefix="/api/v1", tags=["Paper Trading & Readiness"])
 app.include_router(broker_router, prefix="/api/v1/broker", tags=["Broker Costs"])
+app.include_router(execution_router, prefix="/api/v1", tags=["Execution Safety"])
 
 
 @app.get("/api/v1/health", tags=["Health"])
