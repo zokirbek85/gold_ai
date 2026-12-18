@@ -80,7 +80,7 @@ def run_preflight() -> Dict[str, Any]:
     result["checks"]["windows_11"] = _check(is_windows_11,
         "Windows 11 x64 is required for MT5 Python integration")
     result["checks"]["python_compatibility"] = _check(
-        platform.python_implementation() == "CPython" and 9 <= version.minor <= 14 and struct.calcsize("P") == 8,
+        platform.python_implementation() == "CPython" and version.major == 3 and 9 <= version.minor <= 14 and struct.calcsize("P") == 8,
         "Use 64-bit CPython 3.9–3.14; Python 3.11 x64 is the project deployment recommendation")
     result["checks"]["terminal_present"] = _check(bool(terminal_path), "MT5 terminal64.exe discovered")
     password_file = os.getenv("MT5_PASSWORD_FILE", "").strip()
@@ -168,6 +168,42 @@ def run_preflight() -> Dict[str, Any]:
                 "volume_max", "volume_step", "trade_stops_level", "trade_freeze_level", "spread", "commission")
     result["preflight_passed"] = all(result["checks"].get(k, {}).get("passed") for k in required)
     return result
+
+
+def render_markdown_report(result: Dict[str, Any]) -> str:
+    """Render only fields produced by the secrets-safe preflight serializer."""
+    lines = ["# Windows MT5 preflight diagnostic", "",
+             f"- Created: `{result.get('created_at', 'unknown')}`",
+             f"- Preflight passed: **{bool(result.get('preflight_passed'))}**",
+             f"- Live execution: **OFF**",
+             f"- Host: `{result.get('host', {}).get('os', 'unknown')}`",
+             f"- Python: `{result.get('host', {}).get('python', 'unknown')}` ({result.get('host', {}).get('architecture_bits', 'unknown')}-bit)",
+             f"- Terminal: `{result.get('terminal_path') or 'not found'}`",
+             f"- MetaTrader5 package: `{(result.get('mt5_package') or {}).get('available', False)}`", "",
+             "## Checks", "", "| Check | Result | Detail |", "| --- | --- | --- |"]
+    for name, check in result.get("checks", {}).items():
+        detail = str(check.get("detail", "")).replace("|", "\\|").replace("\n", " ")
+        lines.append(f"| `{name}` | {'PASS' if check.get('passed') else 'FAIL'} | {detail} |")
+    account = result.get("account") or {}
+    symbol = result.get("symbol") or {}
+    if account:
+        lines.extend(["", "## Account", "", "| Field | Value |", "| --- | --- |"])
+        for name in ("company", "server", "trade_mode", "currency", "balance", "equity", "margin", "margin_free", "margin_level"):
+            if name in account:
+                lines.append(f"| `{name}` | `{account[name]}` |")
+    if symbol:
+        lines.extend(["", "## XAUUSD", "", "| Field | Value |", "| --- | --- |"])
+        for name, value in symbol.items():
+            lines.append(f"| `{name}` | `{value}` |")
+    validation = result.get("demo_validation")
+    if validation:
+        lines.extend(["", "## Controlled demo validation", "", f"- Result: **{validation.get('roundtrip', 'not_run')}**",
+                      f"- Server SL acknowledged: **{validation.get('stop_acknowledged', False)}**",
+                      f"- Trailing acknowledged: **{validation.get('trailing_acknowledged', False)}**",
+                      f"- Close acknowledged: **{validation.get('close_acknowledged', False)}**",
+                      f"- Deal P/L: `{validation.get('deal_pnl', 'not available')}`"])
+    lines.extend(["", "> This diagnostic does not authorize LIVE trading. A failed or incomplete DEMO verification must not be treated as successful.", ""])
+    return "\n".join(lines)
 
 
 def _emergency_stop_clear(db) -> bool:
@@ -305,6 +341,7 @@ def run_roundtrip(preflight: Dict[str, Any], trailing_timeout: int) -> Dict[str,
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--report", type=Path, help="Secrets-free output JSON path")
+    parser.add_argument("--markdown-report", type=Path, help="Secrets-free Markdown report path (defaults beside JSON)")
     parser.add_argument("--execute-roundtrip", action="store_true", help="Explicitly authorize one demo validation round-trip")
     parser.add_argument("--trailing-timeout", type=int, default=180, help="Seconds to wait for +$0.50 net trailing trigger")
     args = parser.parse_args()
@@ -338,7 +375,10 @@ def main() -> int:
     dest = args.report or ROOT / "reports" / ("g14_mt5_" + datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ") + ".json")
     dest.parent.mkdir(parents=True, exist_ok=True)
     dest.write_text(json.dumps(result, indent=2, default=str), encoding="utf-8")
-    print(json.dumps({"report": str(dest), "preflight_passed": result.get("preflight_passed", False),
+    markdown_dest = args.markdown_report or dest.with_suffix(".md")
+    markdown_dest.parent.mkdir(parents=True, exist_ok=True)
+    markdown_dest.write_text(render_markdown_report(result), encoding="utf-8")
+    print(json.dumps({"report": str(dest), "markdown_report": str(markdown_dest), "preflight_passed": result.get("preflight_passed", False),
                       "demo_roundtrip": (result.get("demo_validation") or {}).get("roundtrip", "not_requested"),
                       "live_execution": False}, indent=2))
     return 0 if result.get("preflight_passed") and (not args.execute_roundtrip or

@@ -23,3 +23,13 @@ def test_preflight_output_never_contains_password_value(monkeypatch, tmp_path):
     from scripts.windows_mt5_preflight import run_preflight
     result = str(run_preflight())
     assert "do-not-leak-this" not in result
+
+
+def test_markdown_report_is_secrets_safe_and_shows_live_off(monkeypatch):
+    monkeypatch.setenv("MT5_PASSWORD", "never-print-this")
+    from scripts.windows_mt5_preflight import render_markdown_report, run_preflight
+    result = run_preflight()
+    report = render_markdown_report(result)
+    assert "Live execution: **OFF**" in report
+    assert "never-print-this" not in report
+    assert "windows_11" in report

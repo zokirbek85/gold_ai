@@ -1,0 +1,42 @@
+{
+  "created_at": "2026-12-18T11:10:13.315145+00:00",
+  "host": {
+    "os": "macOS-27.2.1-arm64-arm-64bit",
+    "python": "3.9.6",
+    "architecture_bits": 64
+  },
+  "terminal_path": null,
+  "checks": {
+    "windows_11": {
+      "passed": false,
+      "detail": "Windows 11 x64 is required for MT5 Python integration"
+    },
+    "python_compatibility": {
+      "passed": true,
+      "detail": "Use 64-bit CPython 3.9\u20133.14; Python 3.11 x64 is the project deployment recommendation"
+    },
+    "terminal_present": {
+      "passed": false,
+      "detail": "MT5 terminal64.exe discovered"
+    },
+    "credentials_configured": {
+      "passed": false,
+      "detail": "MT5 login/password source/server present; values are withheld"
+    },
+    "mt5_package": {
+      "passed": false,
+      "detail": "Install the official MetaTrader5 wheel in the Windows venv"
+    }
+  },
+  "account": null,
+  "symbol": null,
+  "live_execution": false,
+  "preflight_passed": false,
+  "mt5_package": {
+    "available": false
+  },
+  "auto_arming": {
+    "enabled": false,
+    "note": "Requires successful roundtrip, matching validation record, and separate MT5_DEMO_AUTO_ARMED=true"
+  }
+}

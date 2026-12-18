@@ -6,6 +6,16 @@ Use Windows 11 x64, an interactive Windows user session, and 64-bit CPython **3.
 
 Install the Exness MT5 desktop terminal from Exness and log in to a **demo** account. Do not save or enter live credentials on this host. The Python package must run in the same Windows user session as the terminal process.
 
+Run the repository setup helper from a normal PowerShell session. It refuses non-Windows/Windows 10 hosts, requires 64-bit CPython 3.11, creates `.venv`, and installs backend requirements plus the Windows MT5 wheel. Administrator rights are not required. It does not inspect or request a password and sends no orders:
+
+```powershell
+Set-ExecutionPolicy -Scope Process Bypass
+cd C:\path\to\gold_ai
+.\scripts\setup_windows_mt5.ps1
+```
+
+Equivalent manual setup:
+
 ```powershell
 cd C:\path\to\gold_ai
 py -3.11 -m venv .venv
@@ -39,10 +49,12 @@ $env:PAPER_TRADING_ENABLED = "true"
 
 ## Preflight and controlled validation
 
-Run from the repository root. The default command is read-only and writes a JSON diagnostic with no login/password:
+Run from the repository root. The default command is read-only and writes matching JSON and Markdown diagnostics under `reports/`; neither report includes login/password values. To select paths explicitly:
 
 ```powershell
 .\.venv\Scripts\python.exe scripts\windows_mt5_preflight.py
+# Optional explicit paths:
+.\.venv\Scripts\python.exe scripts\windows_mt5_preflight.py --report reports\exness-preflight.json --markdown-report reports\exness-preflight.md
 ```
 
 It checks Windows/Python compatibility, terminal path and connection, Exness identity, DEMO trade mode, USD account currency, XAUUSD, fresh Bid/Ask, spread, dynamic tick/contract/volume/stops/freeze values, commission history, margin, balance, and equity. A missing round-turn commission estimate is a failure; do not substitute zero.
