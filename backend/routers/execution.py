@@ -44,15 +44,24 @@ def _require_admin(authorization: Optional[str], db: Session) -> User:
 def risk_policy() -> Dict[str, Any]:
     """Return the deterministic policy currently required for an order."""
     from dataclasses import asdict
-    return {"policy": asdict(RiskPolicy()), "live_trading": False,
+    from execution.gate import current_mode
+    return {"policy": asdict(RiskPolicy()), "mode": current_mode(), "live_trading": False,
             "broker_parameters": "read dynamically from connected MT5 terminal"}
+
+
+@router.get("/execution/trailing-policy")
+def trailing_policy() -> Dict[str, Any]:
+    return {"activation_net_usd": 0.50, "distance_usd": 0.25,
+            "server_side_stop_required": True, "broker_ack_required": True,
+            "final_pnl_source": "MT5 deal history", "execution_enabled": False}
 
 
 @router.get("/execution/status")
 def execution_status(db: Session = Depends(get_db)) -> Dict[str, Any]:
+    from execution.gate import current_mode
     row = db.query(SystemState).filter(SystemState.key == EMERGENCY_KEY).first()
     stopped = bool(row and row.value == "true")
-    return {"mode": "paper", "live_trading": False, "order_execution_available": False,
+    return {"mode": current_mode(), "live_trading": False, "order_execution_available": False,
             "emergency_stop": stopped, "new_orders_allowed": False,
             "reason": "No verified MT5 order adapter is installed"}
 

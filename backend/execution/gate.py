@@ -49,7 +49,7 @@ BROKER_ADAPTERS: Dict[str, type] = {}  # intentionally empty
 
 
 def current_mode() -> str:
-    mode = (os.getenv("TRADING_MODE") or SIGNAL_ONLY).lower()
+    mode = (os.getenv("TRADING_MODE") or PAPER).lower()
     if mode not in IMPLEMENTED_MODES:
         # never escalate on a typo or an unimplemented mode — fall back to the safest mode
         return SIGNAL_ONLY

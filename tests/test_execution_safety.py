@@ -118,6 +118,12 @@ def test_terminal_gateway_disabled_by_default(monkeypatch):
         broker_snapshot(gateway)
 
 
+def test_live_mode_never_enables_orders(monkeypatch):
+    from execution.gate import current_mode
+    monkeypatch.setenv("TRADING_MODE", "live")
+    assert current_mode() == "signal_only"
+
+
 def test_mt5_snapshot_reads_spec_and_quote_and_fails_offline():
     assert broker_snapshot(FakeGateway())["spread_points"] == pytest.approx(10)
     with pytest.raises(MT5Unavailable):

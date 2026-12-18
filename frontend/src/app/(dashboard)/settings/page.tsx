@@ -10,6 +10,8 @@ const ENV_VARS = [
   { key: "TELEGRAM_BOT_TOKEN", desc: "Telegram alert bot" },
   { key: "TELEGRAM_CHAT_ID", desc: "Telegram target chat ID" },
   { key: "MT4_HOST", desc: "MT4 Windows machine IP" },
+  { key: "MT5_READONLY_ENABLED", desc: "MT5 market/spec read-only connector (default false)" },
+  { key: "MT5_LOGIN / MT5_PASSWORD / MT5_SERVER", desc: "Optional terminal credentials; keep only in secret environment" },
   { key: "MT4_CMD_PORT", desc: "ZeroMQ command port (default 32768)" },
   { key: "MT4_DATA_PORT", desc: "ZeroMQ data port (default 32769)" },
   { key: "CORS_ORIGINS", desc: "Comma-separated allowed origins" },
@@ -26,6 +28,11 @@ export default function SettingsPage() {
   return (
     <div className="p-6 max-w-3xl mx-auto space-y-5">
       <PageHeader title="Settings" subtitle="Dashboard configuration and backend environment variables" />
+
+      <Card><div className="p-5">
+        <CardHeader icon={<Settings className="w-4 h-4" />} title="Trading mode safety" />
+        <p className="text-sm text-[var(--text-muted)]">Default mode — Paper. LIVE order execution is disabled in this build. MT5 connector currently reads market data and symbol parameters only; separate reviewed order adapter and explicit authorization are required before real execution.</p>
+      </div></Card>
 
       {/* Backend config reference */}
       <Card>

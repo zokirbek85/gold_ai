@@ -5,7 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import {
   Activity, TrendingUp, LineChart, Zap, BarChart3,
   Newspaper, Calendar, FlaskConical, BookOpen, Brain,
-  Settings, Shield, LogOut, Telescope, GraduationCap, FlaskRound, Target,
+  Settings, Shield, LogOut, Telescope, GraduationCap, FlaskRound, Target, ShieldAlert, SlidersHorizontal, Radio,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -32,6 +32,9 @@ const NAV_GROUPS = [
       { href: "/performance", icon: Target, label: "Signal natijalari" },
       { href: "/analysis", icon: BarChart3, label: "Market Analysis" },
       { href: "/paper", icon: FlaskRound, label: "Paper Trading" },
+      { href: "/risk-management", icon: ShieldAlert, label: "Risk Management" },
+      { href: "/trailing", icon: SlidersHorizontal, label: "Trailing Monitor" },
+      { href: "/system-health", icon: Radio, label: "System Health" },
       { href: "/journal", icon: BookOpen, label: "Trade Journal" },
       { href: "/backtesting", icon: FlaskConical, label: "Backtesting" },
     ],
