@@ -127,6 +127,10 @@ def evaluate_order(*, side: str, entry: float, stop_loss: float,
     if stop_distance <= 0:
         reasons.append("INVALID_STOP_DISTANCE")
         return RiskDecision(False, None, 0.0, None, reasons)
+    stop_level = _number(symbol_spec, "trade_stops_level")
+    point = vals["point"]
+    if stop_level is not None and stop_distance < stop_level * point:
+        reasons.append("BROKER_MIN_STOP_DISTANCE")
 
     # A stop-market fill can cross the stop by approximately one current spread.
     loss_per_lot = ((stop_distance + spread_points * (_number(symbol_spec, "point") or 0.0))

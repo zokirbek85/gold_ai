@@ -72,6 +72,18 @@ class FakeGateway:
     def deal_history(self, since, until, symbol=None): return []
 
 
+def test_commission_requires_completed_deal_pair():
+    from execution.mt5 import estimate_round_turn_commission
+
+    class DealsGateway(FakeGateway):
+        def deal_history(self, since, until, symbol=None):
+            return [{"position_id": 7, "entry": 0, "volume": 0.1, "commission": -0.25},
+                    {"position_id": 7, "entry": 1, "volume": 0.1, "commission": -0.25}]
+
+    assert estimate_round_turn_commission(DealsGateway(), "XAUUSD") == 5.0
+    assert estimate_round_turn_commission(FakeGateway(), "XAUUSD") is None
+
+
 class FakeTerminal:
     def initialize(self, **kwargs): return True
     def terminal_info(self): return {"connected": True}

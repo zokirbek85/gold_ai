@@ -60,6 +60,40 @@ def _trend(frame: Dict[str, np.ndarray], cfg: ScalpingConfig) -> str:
     return "FLAT"
 
 
+def _closed(frame: Dict[str, np.ndarray], timeframe: int, now: datetime) -> Dict[str, np.ndarray]:
+    """Drop a forming last bar; timestamps denote bar-open time."""
+    keep = []
+    for i, value in enumerate(frame["timestamp"]):
+        try:
+            ts = value.to_pydatetime() if hasattr(value, "to_pydatetime") else value
+            if isinstance(ts, str):
+                ts = datetime.fromisoformat(ts.replace("Z", "+00:00"))
+            if ts is None:
+                continue
+            if ts.tzinfo is None:
+                ts = ts.replace(tzinfo=timezone.utc)
+            if (now - ts).total_seconds() >= timeframe * 60:
+                keep.append(i)
+        except (TypeError, ValueError):
+            continue
+    return {key: values[keep] for key, values in frame.items()}
+
+
+def _last_bar_closed(frame: Dict[str, np.ndarray], timeframe: int, now: datetime) -> bool:
+    if not len(frame["timestamp"]):
+        return False
+    try:
+        ts = frame["timestamp"][-1]
+        ts = ts.to_pydatetime() if hasattr(ts, "to_pydatetime") else ts
+        if isinstance(ts, str):
+            ts = datetime.fromisoformat(ts.replace("Z", "+00:00"))
+        if ts.tzinfo is None:
+            ts = ts.replace(tzinfo=timezone.utc)
+        return (now - ts).total_seconds() >= timeframe * 60
+    except (TypeError, ValueError, AttributeError):
+        return False
+
+
 def generate(entry_candles: Iterable[Any], m15_candles: Iterable[Any], h1_candles: Iterable[Any], *,
              timeframe: int, spread_price: Optional[float],
              commission_price_per_unit: Optional[float], now: Optional[datetime] = None,
@@ -95,6 +129,13 @@ def generate(entry_candles: Iterable[Any], m15_candles: Iterable[Any], h1_candle
         return block("INSUFFICIENT_TRIGGER_HISTORY", f"Trigger uchun kamida {required} yopilgan bar kerak")
     if not len(m15["close"]) or not len(h1["close"]):
         return block("MISSING_TREND_FILTER", "M15 va H1 trend ma'lumotlari shart")
+    current = now or datetime.now(timezone.utc)
+    if current.tzinfo is None:
+        current = current.replace(tzinfo=timezone.utc)
+    if not _last_bar_closed(e, timeframe, current):
+        return block("BAR_NOT_CLOSED", "Oxirgi candle hali yopilmagan yoki vaqti yaroqsiz")
+    m15, h1 = _closed(m15, 15, current), _closed(h1, 60, current)
+    e = _closed(e, timeframe, current)
     trend15, trend60 = _trend(m15, cfg), _trend(h1, cfg)
     result["context"] = {"M15": trend15, "H1": trend60}
     if "INSUFFICIENT_DATA" in (trend15, trend60):
@@ -112,7 +153,6 @@ def generate(entry_candles: Iterable[Any], m15_candles: Iterable[Any], h1_candle
 
     # Last candle must be closed according to its timestamp and selected TF.
     last_ts = e["timestamp"][-1]
-    current = now or datetime.now(timezone.utc)
     try:
         ts = last_ts.to_pydatetime() if hasattr(last_ts, "to_pydatetime") else last_ts
         if isinstance(ts, str):
