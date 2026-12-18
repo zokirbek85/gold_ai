@@ -39,7 +39,8 @@ def test_create_indicator_and_fetch_latest():
     assert iid is not None
 
     # fetch latest
-    r2 = client.get("/api/v1/indicators/latest", params={"symbol": "XAUUSD", "timeframe": "M1"})
+    r2 = client.get("/api/v1/indicators/latest", params={"symbol": "XAUUSD", "timeframe": "M1"},
+                    headers={"Authorization": f"Bearer {token}"})
     assert r2.status_code == 200
     arr = r2.json()
     assert any(item["id"] == iid for item in arr)

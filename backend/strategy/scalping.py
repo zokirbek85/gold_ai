@@ -31,7 +31,7 @@ class ScalpingConfig:
     min_stop_atr: float = 0.7
     max_stop_atr: float = 1.8
     target_rr: float = 1.5
-    min_net_rr: float = 1.5
+    min_net_rr: float = 1.0
     max_spread_to_risk: float = 0.15
 
 
@@ -94,6 +94,21 @@ def _last_bar_closed(frame: Dict[str, np.ndarray], timeframe: int, now: datetime
         return False
 
 
+def _last_bar_age(frame: Dict[str, np.ndarray], now: datetime) -> Optional[float]:
+    if not len(frame["timestamp"]):
+        return None
+    try:
+        ts = frame["timestamp"][-1]
+        ts = ts.to_pydatetime() if hasattr(ts, "to_pydatetime") else ts
+        if isinstance(ts, str):
+            ts = datetime.fromisoformat(ts.replace("Z", "+00:00"))
+        if ts.tzinfo is None:
+            ts = ts.replace(tzinfo=timezone.utc)
+        return (now - ts).total_seconds()
+    except (TypeError, ValueError, AttributeError):
+        return None
+
+
 def generate(entry_candles: Iterable[Any], m15_candles: Iterable[Any], h1_candles: Iterable[Any], *,
              timeframe: int, spread_price: Optional[float],
              commission_price_per_unit: Optional[float], now: Optional[datetime] = None,
@@ -140,6 +155,23 @@ def generate(entry_candles: Iterable[Any], m15_candles: Iterable[Any], h1_candle
     result["context"] = {"M15": trend15, "H1": trend60}
     if "INSUFFICIENT_DATA" in (trend15, trend60):
         return block("INSUFFICIENT_TREND_HISTORY", "M15/H1 trend filtri uchun tarix yetarli emas")
+    for frame, tf in ((e, timeframe), (m15, 15), (h1, 60)):
+        age = _last_bar_age(frame, current)
+        if age is None or age > tf * 60 * 1.5:
+            return block("STALE_CANDLES", "M1/M5, M15 yoki H1 ma'lumoti real vaqt uchun eskirgan")
+    times = []
+    for value in e["timestamp"][-50:]:
+        try:
+            ts = value.to_pydatetime() if hasattr(value, "to_pydatetime") else value
+            if isinstance(ts, str):
+                ts = datetime.fromisoformat(ts.replace("Z", "+00:00"))
+            if ts.tzinfo is None:
+                ts = ts.replace(tzinfo=timezone.utc)
+            times.append(ts)
+        except (TypeError, ValueError):
+            return block("INVALID_CANDLE_TIME", "Trigger candle vaqti yaroqsiz")
+    if any((b - a).total_seconds() > timeframe * 60 * 1.5 for a, b in zip(times, times[1:])):
+        return block("TRIGGER_DATA_GAP", "M1/M5 candle qatorida kutilmagan uzilish bor")
     if trend15 != trend60 or trend15 == "FLAT":
         return block("TREND_FILTER_MISMATCH", "M15 va H1 yo'nalishi bir xil emas yoki trend tekis")
 
@@ -194,6 +226,7 @@ def generate(entry_candles: Iterable[Any], m15_candles: Iterable[Any], h1_candle
                    "take_profit": entry + (1 if direction == BUY else -1) * gross_reward,
                    "risk_distance": distance, "atr": atr, "spread_price": spread_price,
                    "commission_price_per_unit": commission_price_per_unit,
+                   "bar_time": ts.isoformat(),
                    "risk_reward_net": round(net_rr, 4), "reason_codes": ["SCALP_TRIGGER_CONFIRMED"],
                    "reasons": ["M1/M5 trigger M15 va H1 trendiga mos; avtomatik order emas"]})
     return result

@@ -62,6 +62,14 @@ def test_unknown_costs_or_spec_reject():
     assert not d.approved and "BROKER_SYMBOL_SPEC_MISSING" in d.reasons
 
 
+def test_non_usd_account_rejected():
+    state = RiskState(500, 500, 500, 500, account_currency="EUR")
+    d = evaluate_order(side="BUY", entry=2000, stop_loss=1990, state=state,
+                       symbol_spec=SPEC, spread_points=1,
+                       commission_per_lot_round_turn=0)
+    assert not d.approved and "ACCOUNT_CURRENCY_MUST_BE_USD" in d.reasons
+
+
 class FakeGateway:
     def __init__(self, online=True): self.online = online
     def connected(self): return self.online
@@ -73,7 +81,7 @@ class FakeGateway:
 
 
 def test_commission_requires_completed_deal_pair():
-    from execution.mt5 import estimate_round_turn_commission
+    from execution.mt5 import estimate_round_turn_commission, confirmed_deal_pnl
 
     class DealsGateway(FakeGateway):
         def deal_history(self, since, until, symbol=None):
@@ -82,6 +90,13 @@ def test_commission_requires_completed_deal_pair():
 
     assert estimate_round_turn_commission(DealsGateway(), "XAUUSD") == 5.0
     assert estimate_round_turn_commission(FakeGateway(), "XAUUSD") is None
+    assert confirmed_deal_pnl(FakeGateway(), 7, None, None) is None
+    class ClosedGateway(DealsGateway):
+        def deal_history(self, since, until, symbol=None):
+            return [{"position_id": 7, "entry": 0, "volume": 0.1, "profit": 2, "commission": -0.25},
+                    {"position_id": 7, "entry": 1, "volume": 0.1, "profit": 3, "commission": -0.25, "swap": -0.1}]
+    pnl = confirmed_deal_pnl(ClosedGateway(), 7, None, None)
+    assert pnl["net_pnl"] == 4.4 and pnl["confirmed_closed"] is True
 
 
 class FakeTerminal:
@@ -122,6 +137,12 @@ def test_live_mode_never_enables_orders(monkeypatch):
     from execution.gate import current_mode
     monkeypatch.setenv("TRADING_MODE", "live")
     assert current_mode() == "signal_only"
+
+
+def test_risk_percentage_environment_cannot_raise_policy(monkeypatch):
+    from strategy.config import RiskConfig
+    monkeypatch.setenv("GOLDAI_RISK_PCT", "1.0")
+    assert RiskConfig().risk_pct == 0.25
 
 
 def test_mt5_snapshot_reads_spec_and_quote_and_fails_offline():

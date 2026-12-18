@@ -4,9 +4,9 @@ from typing import List
 
 class Settings(BaseSettings):
     # ── Core ──────────────────────────────────────────────────────────────────
-    DATABASE_URL: str = "postgresql+psycopg2://goldai:goldai123@db:5432/goldai"
+    DATABASE_URL: str = "sqlite:///./gold_ai.db"
     REDIS_URL: str = "redis://redis:6379/0"
-    SECRET_KEY: str = "change-me-to-a-64-char-random-secret-in-production-env"
+    SECRET_KEY: str = ""
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 30
     REFRESH_TOKEN_EXPIRE_DAYS: int = 7
     ML_MODEL_DIR: str = "/app/ml_models"
@@ -19,8 +19,8 @@ class Settings(BaseSettings):
     SENTRY_DSN: str = ""
 
     # ── Admin seeding (injected via env, never hardcoded in code) ─────────────
-    ADMIN_EMAIL: str = "admin@gold.ai"
-    ADMIN_PASSWORD: str = "changeme"
+    ADMIN_EMAIL: str = ""
+    ADMIN_PASSWORD: str = ""
 
     # ── Internal service URL (Docker-internal name) ───────────────────────────
     INTERNAL_BASE_URL: str = "http://localhost:8001"

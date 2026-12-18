@@ -4,6 +4,17 @@ Base URL: `http://localhost/api/v1` (via Nginx) or `http://localhost:8001/api/v1
 
 Interactive docs: `http://localhost/api/docs` (Swagger UI)
 
+## XAUUSD execution safety
+
+- `GET /execution/status` reports the configured mode, emergency-stop state, and whether an order adapter is available. LIVE remains disabled.
+- `GET /execution/mt5/status` reads terminal connection, account, XAUUSD specification and quote only. Set `MT5_READONLY_ENABLED=true` on a supported MT5 host to opt in.
+- `GET /execution/scalping-signal?timeframe=1` or `timeframe=5` returns a closed-bar M1/M5 candidate filtered by M15/H1. Missing broker spread or commission returns `NO TRADE`.
+- `POST /execution/scalping-signal/notify?timeframe=1` or `timeframe=5` sends one deduplicated Telegram candidate alert per bar (admin only).
+- `GET /execution/risk-policy` and `GET /execution/trailing-policy` expose the fixed safeguards.
+- `GET` / `POST /execution/emergency-stop` inspect or set the persistent stop. POST is admin-only; it blocks new paper entries and future execution adapters. It cannot close broker positions while no order adapter is installed.
+
+No endpoint in this build submits broker orders. The MT5 execution protocol is an integration boundary only.
+
 ## Authentication
 
 All protected endpoints require:

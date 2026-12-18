@@ -41,6 +41,12 @@ def db():
 
 
 def _make_candle(db, symbol, tf, ts, open_, high, low, close, volume=100.0):
+    existing = (db.query(Candle).filter(Candle.symbol == symbol, Candle.timeframe == tf,
+                                        Candle.timestamp == ts).first())
+    if existing:
+        existing.open, existing.high, existing.low, existing.close = open_, high, low, close
+        existing.volume = volume
+        return existing
     c = Candle(symbol=symbol, timeframe=tf, timestamp=ts,
                open=open_, high=high, low=low, close=close, volume=volume)
     db.add(c)

@@ -34,6 +34,7 @@ class RiskState:
     consecutive_losses: int = 0
     feed_healthy: bool = True
     emergency_stop: bool = False
+    account_currency: str = "USD"
 
 
 @dataclass(frozen=True)
@@ -77,6 +78,8 @@ def evaluate_order(*, side: str, entry: float, stop_loss: float,
         reasons.append("INVALID_SIDE")
     if not state.feed_healthy:
         reasons.append("BROKER_OR_BACKEND_DISCONNECTED")
+    if state.account_currency.upper() != "USD":
+        reasons.append("ACCOUNT_CURRENCY_MUST_BE_USD")
     if state.emergency_stop:
         reasons.append("EMERGENCY_STOP_ACTIVE")
     if not all(isfinite(x) and x > 0 for x in (entry, stop_loss, state.equity,

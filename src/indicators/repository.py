@@ -23,7 +23,7 @@ class IndicatorRepository:
         timestamp: datetime,
         value: float,
         params: Optional[Dict[str, Any]] = None,
-    ) -> None:
+    ) -> models.Indicator:
         existing = (
             self._db.query(models.Indicator)
             .filter(
@@ -37,17 +37,18 @@ class IndicatorRepository:
         if existing:
             existing.value = value
             existing.params = params
+            row = existing
         else:
-            self._db.add(
-                models.Indicator(
-                    symbol=symbol,
-                    name=name,
-                    timeframe=timeframe,
-                    timestamp=timestamp,
-                    value=value,
-                    params=params,
-                )
+            row = models.Indicator(
+                symbol=symbol,
+                name=name,
+                timeframe=timeframe,
+                timestamp=timestamp,
+                value=value,
+                params=params,
             )
+            self._db.add(row)
+        return row
 
     def bulk_upsert(
         self,

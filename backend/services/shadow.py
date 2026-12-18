@@ -48,7 +48,7 @@ MIN_FORWARD_TRADES = 30
 CATCH_UP = timedelta(days=7)
 H1_HISTORY = 9000            # raw H1 rows (incl. flat weekend bars) ≈ 270 trading days: D1 EMA-200 + slope
 BACKFILL_PAGES = 2           # 2 × 5000 H1 bars from Twelvedata on first run
-RISK_PCT = 0.5               # paper portfolio sizing (same as RiskConfig default)
+RISK_PCT = 0.25              # paper portfolio sizing per execution risk policy
 
 # Lab (docs/research/cross_lab.json, test period) — replaced by the weekly lab run.
 INITIAL_LAB: Dict[Tuple[str, str], Tuple[Optional[float], Optional[float], bool]] = {

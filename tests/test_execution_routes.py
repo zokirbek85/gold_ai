@@ -13,7 +13,8 @@ import models.user  # noqa: F401
 from models.user import User
 from routers.auth import create_token
 from routers.execution import (emergency_stop_status, execution_status,
-                               set_emergency_stop, EmergencyStopIn)
+                               set_emergency_stop, EmergencyStopIn,
+                               notify_scalping_signal)
 
 
 @pytest.fixture
@@ -39,11 +40,33 @@ def test_emergency_stop_requires_admin_and_persists(session):
     admin_token = create_token(str(user.id), "access", 5)
     out = set_emergency_stop(EmergencyStopIn(enabled=True), f"Bearer {admin_token}", session)
     assert out["enabled"] is True
-    assert emergency_stop_status(session)["enabled"] is True
+    assert emergency_stop_status(f"Bearer {admin_token}", session)["enabled"] is True
 
 
 def test_execution_status_always_reports_live_disabled(session):
-    out = execution_status(session)
+    user = User(email="member2@example.test", password_hash="x", is_admin=False)
+    session.add(user)
+    session.commit()
+    token = create_token(str(user.id), "access", 5)
+    out = execution_status(f"Bearer {token}", session)
     assert out["live_trading"] is False
     assert out["order_execution_available"] is False
     assert out["new_orders_allowed"] is False
+
+
+def test_scalping_telegram_notify_is_admin_only_and_deduplicated(session, monkeypatch):
+    import routers.execution as route
+    user = User(email="admin2@example.test", password_hash="x", is_admin=True)
+    session.add(user)
+    session.commit()
+    token = create_token(str(user.id), "access", 5)
+    monkeypatch.setattr(route, "_scalping_signal_data", lambda timeframe, db: {
+        "direction": "BUY", "bar_time": "2026-12-18T10:00:00+00:00", "timeframe": timeframe})
+    sent = []
+    monkeypatch.setattr("services.notify.notify_scalp_signal", lambda signal: sent.append(signal) or True)
+    first = notify_scalping_signal(1, f"Bearer {token}", session)
+    second = notify_scalping_signal(1, f"Bearer {token}", session)
+    assert first["sent"] is True
+    assert second["sent"] is False
+    assert second["reason"] == "Already notified for this bar"
+    assert len(sent) == 1

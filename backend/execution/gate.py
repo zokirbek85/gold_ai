@@ -49,6 +49,7 @@ BROKER_ADAPTERS: Dict[str, type] = {}  # intentionally empty
 
 
 def current_mode() -> str:
+    """Paper is the default; unknown or live requests fail back to signals only."""
     mode = (os.getenv("TRADING_MODE") or PAPER).lower()
     if mode not in IMPLEMENTED_MODES:
         # never escalate on a typo or an unimplemented mode — fall back to the safest mode

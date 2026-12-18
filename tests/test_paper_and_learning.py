@@ -149,6 +149,14 @@ class TestPaperService:
         assert result["status"] == "rejected"
         assert result["reason"] == "SIZE_BELOW_MIN_LOT"
 
+    def test_emergency_stop_blocks_paper_entries(self, paper_db):
+        from models.system import SystemState
+        from paper import service
+        paper_db.add(SystemState(key="execution.emergency_stop", value="true"))
+        paper_db.commit()
+        result = service.submit_signal(paper_db, _signal(), now=T0)
+        assert result == {"status": "rejected", "reason": "EMERGENCY_STOP_ACTIVE"}
+
 
 # ── health ───────────────────────────────────────────────────────────────────
 

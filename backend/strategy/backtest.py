@@ -179,7 +179,7 @@ def simulate(
             "no_trade_codes": dict(no_trade_codes)}
 
 
-def metrics(trades: List[Trade], risk_pct: float = 0.5) -> Dict[str, Any]:
+def metrics(trades: List[Trade], risk_pct: float = 0.25) -> Dict[str, Any]:
     n = len(trades)
     if n == 0:
         return {"trades": 0, "note": "Ma'lumot yetarli emas — savdo yo'q"}
@@ -229,7 +229,7 @@ def metrics(trades: List[Trade], risk_pct: float = 0.5) -> Dict[str, Any]:
     }
 
 
-def breakdown(trades: List[Trade], key: Callable[[Trade], str], risk_pct: float = 0.5) -> Dict[str, Any]:
+def breakdown(trades: List[Trade], key: Callable[[Trade], str], risk_pct: float = 0.25) -> Dict[str, Any]:
     groups: Dict[str, List[Trade]] = defaultdict(list)
     for t in trades:
         groups[key(t)].append(t)

@@ -26,7 +26,10 @@ def _env_override(obj) -> None:
             elif f.type in (int, "int"):
                 setattr(obj, f.name, int(raw))
             elif f.type in (float, "float"):
-                setattr(obj, f.name, float(raw))
+                value = float(raw)
+                if isinstance(obj, RiskConfig) and f.name == "risk_pct":
+                    value = min(0.25, max(0.0, value))
+                setattr(obj, f.name, value)
             else:
                 setattr(obj, f.name, raw)
         except ValueError:
@@ -116,7 +119,7 @@ class RiskConfig:
     max_spread_to_risk: float = 0.15  # spread must be < 15 % of SL distance
 
     # Position sizing — verify with broker symbol specification
-    risk_pct: float = 0.5             # % of balance per trade (conservative default)
+    risk_pct: float = 0.25            # % of balance per trade; fixed execution policy cap
     contract_size: float = 100.0      # oz per 1.0 lot
     lot_step: float = 0.01
     min_lot: float = 0.01

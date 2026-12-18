@@ -37,12 +37,12 @@ def _cfg() -> Dict[str, float]:
     # Operator overrides may tighten a guardrail, never relax the fixed policy.
     return {"enabled": os.getenv("PAPER_TRADING_ENABLED", "true").lower() in ("1", "true", "yes"),
             "start_balance": f("PAPER_START_BALANCE", 500),
-            "max_open": min(1, int(f("PAPER_MAX_OPEN", 1))),
+            "max_open": max(1, min(1, int(f("PAPER_MAX_OPEN", 1)))),
             "daily_loss_pct": min(1.0, f("PAPER_DAILY_LOSS_PCT", 1.0)),
             "weekly_loss_pct": min(3.0, f("PAPER_WEEKLY_LOSS_PCT", 3.0)),
             "max_dd_pct": min(8.0, f("PAPER_MAX_DD_PCT", 8.0)),
-            "max_trades_per_day": min(5, int(f("PAPER_MAX_TRADES_PER_DAY", 5))),
-            "max_consecutive_losses": min(3, int(f("PAPER_MAX_CONSECUTIVE_LOSSES", 3)))}
+            "max_trades_per_day": max(1, min(5, int(f("PAPER_MAX_TRADES_PER_DAY", 5)))),
+            "max_consecutive_losses": max(1, min(3, int(f("PAPER_MAX_CONSECUTIVE_LOSSES", 3))))}
 
 
 def _now() -> datetime:
@@ -79,6 +79,10 @@ def health(db: Session) -> Dict[str, Any]:
 
 
 def _limits_block(db: Session, acc: PaperAccount, cfg: Dict[str, float], now: datetime) -> Optional[str]:
+    from models.system import SystemState
+    emergency = db.query(SystemState).filter(SystemState.key == "execution.emergency_stop").first()
+    if emergency and emergency.value == "true":
+        return "EMERGENCY_STOP_ACTIVE"
     active = db.query(PaperTrade).filter(PaperTrade.account_id == acc.id,
                                          PaperTrade.status.in_(["PENDING", "OPEN"])).count()
     if active >= cfg["max_open"]:

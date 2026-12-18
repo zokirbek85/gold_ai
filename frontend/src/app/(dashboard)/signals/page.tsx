@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { signalApi } from "@/lib/api";
+import { api, signalApi } from "@/lib/api";
 import { formatPrice } from "@/lib/utils";
 import {
   Card, CardHeader, PageHeader, SignalBadge, ScoreBar,
@@ -47,6 +47,14 @@ export default function SignalsPage() {
     onSuccess: () => qc.invalidateQueries({ queryKey: ["signals"] }),
   });
 
+  const [scalpTimeframe, setScalpTimeframe] = useState<1 | 5>(1);
+  const scalpMut = useMutation({
+    mutationFn: () => api.get("/execution/scalping-signal", { params: { timeframe: scalpTimeframe } }).then(r => r.data),
+  });
+  const scalpNotifyMut = useMutation({
+    mutationFn: () => api.post("/execution/scalping-signal/notify", null, { params: { timeframe: scalpTimeframe } }).then(r => r.data),
+  });
+
   const latest = generateMut.data;
 
   return (
@@ -74,6 +82,33 @@ export default function SignalsPage() {
           </div>
         }
       />
+
+      <Card>
+        <div className="p-5 space-y-4">
+          <CardHeader title="XAUUSD Scalping Candidate" action={<span className="text-[10px] uppercase tracking-wider text-[var(--gold)]">M15 + H1 filter · paper only</span>} />
+          <div className="flex items-center gap-2">
+            <Select options={[{ value: "1", label: "M1" }, { value: "5", label: "M5" }]} value={String(scalpTimeframe)} onChange={e => setScalpTimeframe(Number(e.target.value) as 1 | 5)} className="w-20" />
+            <button className="btn btn-ghost text-xs" disabled={scalpMut.isPending} onClick={() => scalpMut.mutate()}>
+              {scalpMut.isPending ? "Checking…" : "Check candidate"}
+            </button>
+            {scalpMut.data?.direction && scalpMut.data.direction !== "NO TRADE" && (
+              <button className="btn btn-ghost text-xs" disabled={scalpNotifyMut.isPending} onClick={() => scalpNotifyMut.mutate()}>
+                Send Telegram alert
+              </button>
+            )}
+          </div>
+          {scalpMut.data && <div className="rounded-lg p-4 space-y-2" style={{ background: "var(--surface-2)" }}>
+            <div className="flex items-center justify-between"><SignalBadge type={scalpMut.data.direction} /><span className="text-xs text-[var(--text-muted)]">M15 {scalpMut.data.context?.M15 ?? "—"} · H1 {scalpMut.data.context?.H1 ?? "—"}</span></div>
+            {scalpMut.data.direction !== "NO TRADE" ? <div className="grid grid-cols-4 gap-2 text-xs font-mono">
+              <span>Entry {formatPrice(scalpMut.data.entry, 2)}</span><span>SL {formatPrice(scalpMut.data.stop_loss, 2)}</span>
+              <span>TP {formatPrice(scalpMut.data.take_profit, 2)}</span><span>Net R:R {scalpMut.data.risk_reward_net}</span>
+            </div> : <p className="text-xs text-[var(--text-muted)]">{scalpMut.data.reasons?.join(" · ") || scalpMut.data.broker_reason || "MT5 cost ma’lumoti kerak"}</p>}
+            <p className="text-[10px] text-[var(--text-faint)]">Signal order yubormaydi. MT5 execution: disabled.</p>
+          </div>}
+          {scalpNotifyMut.data && <p className="text-xs text-[var(--text-muted)]">Telegram: {scalpNotifyMut.data.reason}</p>}
+          {scalpNotifyMut.isError && <p className="text-xs text-[var(--red)]">Telegram alert yuborilmadi: admin huquqi yoki konfiguratsiya kerak.</p>}
+        </div>
+      </Card>
 
       {/* Generated signal result */}
       {latest && isBeginnerMode && (

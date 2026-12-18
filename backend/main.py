@@ -95,6 +95,9 @@ def _create_admin_user() -> None:
     from routers.auth import hash_password
     email = settings.ADMIN_EMAIL
     password = settings.ADMIN_PASSWORD
+    if not email or not password:
+        log.warning("Admin seed skipped: configure ADMIN_EMAIL and ADMIN_PASSWORD through secrets")
+        return
     db = SessionLocal()
     try:
         existing = db.query(User).filter(User.email == email).first()
@@ -190,6 +193,8 @@ def _auto_train_missing_models() -> None:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # Startup
+    if len(settings.SECRET_KEY) < 32:
+        raise RuntimeError("SECRET_KEY must be configured with at least 32 random characters")
     _create_tables()
     _create_admin_user()
 

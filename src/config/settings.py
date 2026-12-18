@@ -7,7 +7,7 @@ class Settings(BaseModel):
     ENV: str = "development"
     PROJECT_NAME: str = "gold-ai"
     DATABASE_URL: Optional[str] = None
-    SECRET_KEY: str = "changemeplease_set_env"
+    SECRET_KEY: str = ""
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 15
     REFRESH_TOKEN_EXPIRE_DAYS: int = 7
 
@@ -45,7 +45,7 @@ def _load_settings() -> Settings:
         "ENV": env.get("ENV", "development"),
         "PROJECT_NAME": env.get("PROJECT_NAME", "gold-ai"),
         "DATABASE_URL": env.get("DATABASE_URL"),
-        "SECRET_KEY": env.get("SECRET_KEY", "changemeplease_set_env"),
+        "SECRET_KEY": env.get("SECRET_KEY", ""),
         "ACCESS_TOKEN_EXPIRE_MINUTES": int(env.get("ACCESS_TOKEN_EXPIRE_MINUTES", "15")),
         "REFRESH_TOKEN_EXPIRE_DAYS": int(env.get("REFRESH_TOKEN_EXPIRE_DAYS", "7")),
         "MT4_HOST": env.get("MT4_HOST", "localhost"),

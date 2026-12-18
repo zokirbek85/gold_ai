@@ -42,7 +42,7 @@ def create_indicator(
     current_user: models.User = Depends(require_role("Trader", "Admin")),
 ):
     repo = IndicatorRepository(db)
-    repo.upsert(
+    row = repo.upsert(
         symbol=payload.symbol,
         name=payload.name,
         timeframe=payload.timeframe,
@@ -51,7 +51,7 @@ def create_indicator(
         params=payload.params,
     )
     db.commit()
-    return {"status": "ok"}
+    return {"status": "ok", "id": row.id}
 
 
 @router.post("/recalculate", response_model=Dict[str, str])

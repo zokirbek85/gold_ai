@@ -89,3 +89,27 @@ def estimate_round_turn_commission(gateway: MT5Gateway, symbol: str,
         except (TypeError, ValueError):
             continue
     return round(sum(estimates) / len(estimates), 6) if estimates else None
+
+
+def confirmed_deal_pnl(gateway: MT5Gateway, position_id: int, since: Any, until: Any,
+                       symbol: str = "XAUUSD") -> Optional[Dict[str, Any]]:
+    """Return final net P/L only when deal history confirms the position closed."""
+    try:
+        rows = [row for row in gateway.deal_history(since, until, symbol)
+                if row.get("position_id", row.get("position")) == position_id]
+    except Exception:
+        return None
+    closed = any(row.get("is_exit") is True or row.get("entry") in (1, 3, "OUT", "OUT_BY")
+                 for row in rows)
+    if not rows or not closed:
+        return None
+    try:
+        profit = sum(float(row.get("profit") or 0) for row in rows)
+        commission = sum(float(row.get("commission") or 0) for row in rows)
+        swap = sum(float(row.get("swap") or 0) for row in rows)
+    except (TypeError, ValueError):
+        return None
+    return {"position_id": position_id, "symbol": symbol,
+            "profit": round(profit, 2), "commission": round(commission, 2),
+            "swap": round(swap, 2), "net_pnl": round(profit + commission + swap, 2),
+            "source": "mt5_deal_history", "confirmed_closed": True}

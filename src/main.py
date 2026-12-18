@@ -72,6 +72,8 @@ app.include_router(admin_router, prefix="/api/v1/admin", tags=["Admin"])
 
 @app.on_event("startup")
 def on_startup():
+    if len(settings.SECRET_KEY) < 32:
+        raise RuntimeError("SECRET_KEY must be configured with at least 32 random characters")
     connect_mt4()
     init_scheduler()
 
