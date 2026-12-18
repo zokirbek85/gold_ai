@@ -57,11 +57,12 @@ def submit_signal(db, gateway, *, signal: Dict[str, Any], signal_key: str,
                   now: Optional[datetime] = None) -> Dict[str, Any]:
     """Reserve idempotently, evaluate current broker risk, then send demo order."""
     now = now or _utcnow()
+    from execution.gate import DEMO_BROKER, current_mode
     if os.getenv("MT5_DEMO_EXECUTION_ENABLED", "false").lower() not in ("1", "true", "yes"):
         return {"status": "blocked", "reason": "DEMO_EXECUTION_DISABLED"}
-    from execution.gate import DEMO_BROKER, current_mode
-    if current_mode() != DEMO_BROKER:
-        return {"status": "blocked", "reason": "DEMO_MODE_NOT_ACTIVE"}
+    validation_session = os.getenv("MT5_DEMO_VALIDATION_SESSION", "false").lower() in ("1", "true", "yes")
+    if current_mode() != DEMO_BROKER and not (validation_session and signal_key.startswith("G14-VALIDATION-")):
+        return {"status": "blocked", "reason": "DEMO_VALIDATION_AND_AUTO_ARM_REQUIRED"}
     if db.query(SystemState).filter_by(key="execution.emergency_stop", value="true").first():
         return {"status": "blocked", "reason": "EMERGENCY_STOP_ACTIVE"}
     prior = db.query(ExecutionOrder).filter_by(signal_key=signal_key).first()
@@ -111,8 +112,9 @@ def submit_signal(db, gateway, *, signal: Dict[str, Any], signal_key: str,
     date_key = now.strftime("%Y%m%d")
     iso = now.isocalendar()
     week_key = f"{iso.year}{iso.week:02d}"
-    day_start = _persisted_equity(db, f"execution.demo.day_start.{date_key}", equity)
-    week_start = _persisted_equity(db, f"execution.demo.week_start.{week_key}", equity)
+    balance = float(account.get("balance") or equity)
+    day_start = _persisted_equity(db, f"execution.demo.day_start.{date_key}", balance - day_pnl)
+    week_start = _persisted_equity(db, f"execution.demo.week_start.{week_key}", balance - week_pnl)
     high_water = _persisted_equity(db, "execution.demo.high_water", equity)
     decision = evaluate_order(side=side, entry=entry, stop_loss=float(signal["stop_loss"]),
         state=RiskState(equity=equity, day_start_equity=day_start, week_start_equity=week_start,
@@ -151,6 +153,7 @@ def submit_signal(db, gateway, *, signal: Dict[str, Any], signal_key: str,
     return {"status": order.status.lower(), "execution_id": order.id,
             "volume": order.volume, "broker_acknowledged": bool(reply.get("accepted")),
             "protection_confirmed": bool(reply.get("protection_confirmed")),
+            "risk": decision.to_dict(),
             "ticket": order.position_ticket, "reason": order.error}
 
 

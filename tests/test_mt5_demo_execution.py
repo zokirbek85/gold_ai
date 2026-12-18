@@ -75,13 +75,46 @@ class FakeMT5:
                 "price": request["price"], "comment": "done"}
 
 
-def _env(monkeypatch):
+def _env(monkeypatch, tmp_path=None, armed=False):
     monkeypatch.setenv("MT5_DEMO_EXECUTION_ENABLED", "true")
     monkeypatch.setenv("MT5_SERVER", "Exness-MT5Trial")
     monkeypatch.setenv("MT5_LOGIN", "123")
     monkeypatch.setenv("MT5_PASSWORD", "test-only")
     monkeypatch.setenv("MT5_TERMINAL_PATH", "/mock/terminal64.exe")
     monkeypatch.setenv("TRADING_MODE", "demo_broker")
+    monkeypatch.setenv("MT5_DEMO_VALIDATION_SESSION", "true")
+    if armed:
+        from execution.demo_arming import account_fingerprint, risk_fingerprint
+        path = tmp_path / "validation.json"
+        path.write_text(__import__("json").dumps({"validation_status": "passed", "live_execution": False,
+            "server": "Exness-MT5Trial", "account_fingerprint": account_fingerprint("123", "Exness-MT5Trial"),
+            "risk_fingerprint": risk_fingerprint(), "validated_at": datetime.now().astimezone().isoformat()}))
+        monkeypatch.setenv("MT5_DEMO_VALIDATION_FILE", str(path))
+        monkeypatch.setenv("MT5_DEMO_AUTO_ARMED", "true")
+
+
+def test_demo_scheduler_mode_requires_validation_record_and_explicit_arm(monkeypatch):
+    from execution.gate import current_mode, DEMO_BROKER, SIGNAL_ONLY
+    monkeypatch.setenv("TRADING_MODE", "demo_broker")
+    monkeypatch.setenv("MT5_DEMO_EXECUTION_ENABLED", "true")
+    monkeypatch.setenv("MT5_DEMO_AUTO_ARMED", "true")
+    monkeypatch.setenv("MT5_LOGIN", "123")
+    monkeypatch.setenv("MT5_SERVER", "Exness-MT5Trial")
+    monkeypatch.delenv("MT5_DEMO_VALIDATION_FILE", raising=False)
+    assert current_mode() == SIGNAL_ONLY
+    monkeypatch.setenv("MT5_DEMO_AUTO_ARMED", "false")
+    assert current_mode() == SIGNAL_ONLY
+
+
+def test_demo_arming_binds_validation_to_account_and_risk(tmp_path, monkeypatch):
+    from execution.gate import current_mode, DEMO_BROKER, SIGNAL_ONLY
+    _env(monkeypatch, tmp_path, armed=True)
+    assert current_mode() == DEMO_BROKER
+    path = tmp_path / "validation.json"
+    record = __import__("json").loads(path.read_text())
+    record["risk_fingerprint"] = "old-policy"
+    path.write_text(__import__("json").dumps(record))
+    assert current_mode() == SIGNAL_ONLY
 
 
 def test_demo_gateway_requires_separately_armed_demo_account(monkeypatch):
@@ -105,13 +138,13 @@ def test_gateway_market_order_stop_modify_close_and_broker_ack(monkeypatch):
     gw = MT5DemoExecutionAdapter(terminal)
     assert gw.connect()
     result = gw.place_order({"symbol": "XAUUSD", "side": "BUY", "volume": .1,
-                             "stop_loss": 1990, "take_profit": 2020}, "sig1")
+                             "stop_loss": 1990, "take_profit": 2020}, "G14-VALIDATION-sig1")
     assert result["accepted"] and result["protection_confirmed"] and result["position"] == 55
     modified = gw.modify_stop("55", 1999.5)
     assert modified == {"accepted": True, "stop_loss": 1999.5, "reason": None}
     assert gw.close_position("55")["accepted"] and not gw.open_positions("XAUUSD")
     blocked = gw.place_order({"symbol": "XAUUSD", "side": "BUY", "volume": .1,
-                              "stop_loss": 1999.95, "take_profit": 2000.2}, "bad-stops")
+                              "stop_loss": 1999.95, "take_profit": 2000.2}, "G14-VALIDATION-bad-stops")
     assert not blocked["accepted"] and blocked["reason"] == "BROKER_MIN_STOP_DISTANCE"
 
 
@@ -122,7 +155,7 @@ def test_partial_and_rejected_broker_responses_are_not_full_fills(monkeypatch, c
     gw = MT5DemoExecutionAdapter(FakeMT5(retcode=code))
     assert gw.connect()
     result = gw.place_order({"symbol": "XAUUSD", "side": "BUY", "volume": .1,
-                             "stop_loss": 1990, "take_profit": 2020}, "sig2")
+                             "stop_loss": 1990, "take_profit": 2020}, "G14-VALIDATION-sig2")
     assert result["status"] == status
     assert result["accepted"] is (status == "PARTIAL")
 
@@ -154,7 +187,7 @@ class DemoGateway:
 def test_demo_risk_gate_idempotency_emergency_and_live_isolation(tmp_path, monkeypatch):
     from execution import demo, gate
     from models.system import SystemState
-    _env(monkeypatch)
+    _env(monkeypatch, tmp_path, armed=True)
     db = _db(tmp_path)
     monkeypatch.setattr(demo, "broker_snapshot", lambda _: {"symbol": "XAUUSD",
         "symbol_spec": {"trade_tick_size": .01, "trade_tick_value_loss": .01, "volume_min": .01,
@@ -178,7 +211,7 @@ def test_demo_risk_gate_idempotency_emergency_and_live_isolation(tmp_path, monke
 
 def test_demo_execution_refuses_live_account(tmp_path, monkeypatch):
     from execution import demo
-    _env(monkeypatch)
+    _env(monkeypatch, tmp_path, armed=True)
     db = _db(tmp_path)
     assert demo.submit_signal(db, DemoGateway(live=True), signal={"direction": "BUY", "stop_loss": 1990,
         "take_profit": 2020}, signal_key="live-account")["reason"] == "EXNESS_DEMO_ACCOUNT_REQUIRED"
@@ -223,7 +256,7 @@ def test_automatic_cycle_routes_to_demo_adapter_not_paper(tmp_path, monkeypatch)
     from paper.scalping import run_cycle
     from models.execution import ExecutionOrder
     from models.paper import PaperTrade
-    _env(monkeypatch)
+    _env(monkeypatch, tmp_path, armed=True)
     db = _db(tmp_path)
     quote = {"bid": 2000.0, "ask": 2000.1, "time": __import__("time").time()}
     snapshot = {"symbol": "XAUUSD", "account": {"trade_mode": 0, "server": "Exness-MT5Trial",

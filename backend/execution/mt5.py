@@ -107,9 +107,11 @@ def confirmed_deal_pnl(gateway: MT5Gateway, position_id: int, since: Any, until:
         profit = sum(float(row.get("profit") or 0) for row in rows)
         commission = sum(float(row.get("commission") or 0) for row in rows)
         swap = sum(float(row.get("swap") or 0) for row in rows)
+        fee = sum(float(row.get("fee") or 0) for row in rows)
     except (TypeError, ValueError):
         return None
     return {"position_id": position_id, "symbol": symbol,
             "profit": round(profit, 2), "commission": round(commission, 2),
-            "swap": round(swap, 2), "net_pnl": round(profit + commission + swap, 2),
+            "swap": round(swap, 2), "fee": round(fee, 2),
+            "net_pnl": round(profit + commission + swap + fee, 2),
             "source": "mt5_deal_history", "confirmed_closed": True}

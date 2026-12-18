@@ -138,7 +138,10 @@ def evaluate_order(*, side: str, entry: float, stop_loss: float,
     # A stop-market fill can cross the stop by approximately one current spread.
     loss_per_lot = ((stop_distance + spread_points * (_number(symbol_spec, "point") or 0.0))
                     / tick_size * tick_loss) + commission_per_lot_round_turn
-    risk_budget = state.equity * policy.risk_per_trade_pct / 100.0
+    # The commissioned demo trial starts at $500. A larger Exness demo balance
+    # must not silently increase G12's $1.25 per-trade cap.
+    risk_basis = min(state.equity, policy.starting_equity)
+    risk_budget = risk_basis * policy.risk_per_trade_pct / 100.0
     raw_volume = risk_budget / loss_per_lot if loss_per_lot > 0 else 0.0
     steps = floor((raw_volume + 1e-12) / volume_step)
     volume = round(steps * volume_step, 8)

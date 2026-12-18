@@ -49,7 +49,8 @@ BROKER_ADAPTERS: Dict[str, type] = {}  # intentionally empty
 def current_mode() -> str:
     """Paper is default; only the separately armed demo mode may execute."""
     mode = (os.getenv("TRADING_MODE") or PAPER).lower()
-    if mode == DEMO_BROKER and os.getenv("MT5_DEMO_EXECUTION_ENABLED", "false").lower() in ("1", "true", "yes"):
+    from execution.demo_arming import demo_armed
+    if mode == DEMO_BROKER and demo_armed():
         return DEMO_BROKER
     if mode not in IMPLEMENTED_MODES:
         # never escalate on a typo or an unimplemented mode — fall back to the safest mode

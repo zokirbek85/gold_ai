@@ -19,6 +19,18 @@ def _plain(value: Any) -> Dict[str, Any]:
     return value._asdict() if hasattr(value, "_asdict") else dict(value)
 
 
+def _mt5_password() -> str:
+    password = os.getenv("MT5_PASSWORD", "")
+    password_file = os.getenv("MT5_PASSWORD_FILE", "")
+    if not password and password_file:
+        try:
+            with open(password_file, encoding="utf-8") as handle:
+                password = handle.read().strip()
+        except OSError:
+            return ""
+    return password
+
+
 class MT5TerminalGateway:
     def __init__(self, terminal: Any = None) -> None:
         if terminal is None:
@@ -35,7 +47,7 @@ class MT5TerminalGateway:
             return False
         kwargs: Dict[str, Any] = {}
         login = os.getenv("MT5_LOGIN")
-        password = os.getenv("MT5_PASSWORD")
+        password = _mt5_password()
         server = os.getenv("MT5_SERVER")
         path = os.getenv("MT5_TERMINAL_PATH")
         if login and password and server:

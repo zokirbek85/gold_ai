@@ -6,7 +6,7 @@ from datetime import datetime
 from typing import Any, Dict, List, Optional
 
 from execution.mt5 import MT5Unavailable
-from execution.mt5_terminal import MT5TerminalGateway, _plain
+from execution.mt5_terminal import MT5TerminalGateway, _mt5_password, _plain
 
 
 class MT5DemoExecutionAdapter(MT5TerminalGateway):
@@ -23,10 +23,14 @@ class MT5DemoExecutionAdapter(MT5TerminalGateway):
         self.last_heartbeat: Optional[datetime] = None
 
     def connect(self) -> bool:
-        if os.getenv("MT5_DEMO_EXECUTION_ENABLED", "false").lower() not in ("1", "true", "yes"):
-            self.last_error = "MT5 demo execution is disabled"
+        validation_session = os.getenv("MT5_DEMO_VALIDATION_SESSION", "false").lower() in ("1", "true", "yes")
+        from execution.demo_arming import demo_armed
+        execution_enabled = os.getenv("MT5_DEMO_EXECUTION_ENABLED", "false").lower() in ("1", "true", "yes")
+        if not execution_enabled or not (demo_armed() or validation_session):
+            self.last_error = "Demo execution requires a passing round-trip record and separate auto-arm, or a one-time validation session"
             return False
-        login, password, server = (os.getenv(k, "").strip() for k in ("MT5_LOGIN", "MT5_PASSWORD", "MT5_SERVER"))
+        login, server = (os.getenv(k, "").strip() for k in ("MT5_LOGIN", "MT5_SERVER"))
+        password = _mt5_password()
         if not (login.isdigit() and password and server and os.getenv("MT5_TERMINAL_PATH")):
             self.last_error = "Demo execution requires login, password, server, and terminal path configuration"
             return False
@@ -83,6 +87,12 @@ class MT5DemoExecutionAdapter(MT5TerminalGateway):
 
     def place_order(self, order: Dict[str, Any], client_id: str) -> Dict[str, Any]:
         self._require_connection()
+        from execution.demo_arming import demo_armed
+        validation_session = os.getenv("MT5_DEMO_VALIDATION_SESSION", "false").lower() in ("1", "true", "yes")
+        execution_enabled = os.getenv("MT5_DEMO_EXECUTION_ENABLED", "false").lower() in ("1", "true", "yes")
+        validation_order = validation_session and str(client_id).startswith("G14-VALIDATION-")
+        if not execution_enabled or not (demo_armed() or validation_order):
+            return {"accepted": False, "status": "REJECTED", "reason": "DEMO_AUTO_ARM_NOT_VALIDATED"}
         side = str(order.get("side", "")).upper()
         symbol = str(order.get("symbol", "XAUUSD"))
         volume, sl, tp = float(order.get("volume") or 0), float(order.get("stop_loss") or 0), float(order.get("take_profit") or 0)

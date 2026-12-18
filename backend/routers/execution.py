@@ -92,15 +92,28 @@ def demo_execution_status(authorization: Optional[str] = Header(None), db: Sessi
     """Expose broker-confirmed demo executions and stop state, never credentials."""
     _require_user(authorization, db)
     from execution.gate import DEMO_BROKER, current_mode
+    from execution.demo_arming import demo_arming_status
     from models.execution import ExecutionOrder
     from paper.scalping import HEALTH_KEY
     state = db.query(SystemState).filter_by(key=HEALTH_KEY).first()
     health = json.loads(state.value) if state and state.value else {}
     rows = db.query(ExecutionOrder).order_by(ExecutionOrder.created_at.desc()).limit(20).all()
+    last_order = next((r for r in rows if r.status not in ("REJECTED",)), None)
+    from datetime import datetime, timezone
+    try:
+        connected = (health.get("status") == "running" and bool(health.get("demo_account", {}).get("verified_demo"))
+                    and (datetime.now(timezone.utc) - datetime.fromisoformat(health.get("last_run", ""))).total_seconds() <= 90)
+    except (TypeError, ValueError):
+        connected = False
     return {"mode": current_mode(), "live_trading": False,
             "demo_mode": current_mode() == DEMO_BROKER,
+            "arming": demo_arming_status(), "connected": connected,
+            "last_tick": health.get("last_market_update"), "last_error": health.get("last_error"),
             "account": health.get("demo_account"), "heartbeat": health.get("last_run"),
             "trailing": health.get("demo_trailing"), "last_execution": health.get("last_execution"),
+            "last_broker_order": {"status": last_order.status, "ticket": last_order.position_ticket,
+                "created_at": last_order.created_at.isoformat() if last_order and last_order.created_at else None,
+                "error": last_order.error} if last_order else None,
             "orders": [{"id": r.id, "signal_key": r.signal_key, "symbol": r.symbol,
                         "direction": r.direction, "volume": r.volume, "status": r.status,
                         "ticket": r.position_ticket, "stop_loss": r.stop_loss,

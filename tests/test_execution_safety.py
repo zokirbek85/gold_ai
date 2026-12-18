@@ -27,6 +27,14 @@ def test_sizing_uses_dynamic_specs_and_caps_risk():
     assert decision.volume == pytest.approx(0.41)
 
 
+def test_larger_demo_account_does_not_exceed_500_starting_cap():
+    state = RiskState(equity=5000, day_start_equity=5000, week_start_equity=5000,
+                      high_water_equity=5000)
+    decision = evaluate_order(side="BUY", entry=2000, stop_loss=1990, state=state,
+        symbol_spec=SPEC, spread_points=10, commission_per_lot_round_turn=2)
+    assert decision.approved and decision.risk_amount <= 1.25
+
+
 def test_minimum_lot_that_exceeds_budget_is_rejected():
     spec = {**SPEC, "volume_min": 0.5, "volume_step": 0.5}
     d = evaluate_order(side="BUY", entry=2000, stop_loss=1990, state=STATE,
@@ -94,9 +102,9 @@ def test_commission_requires_completed_deal_pair():
     class ClosedGateway(DealsGateway):
         def deal_history(self, since, until, symbol=None):
             return [{"position_id": 7, "entry": 0, "volume": 0.1, "profit": 2, "commission": -0.25},
-                    {"position_id": 7, "entry": 1, "volume": 0.1, "profit": 3, "commission": -0.25, "swap": -0.1}]
+                    {"position_id": 7, "entry": 1, "volume": 0.1, "profit": 3, "commission": -0.25, "swap": -0.1, "fee": -0.2}]
     pnl = confirmed_deal_pnl(ClosedGateway(), 7, None, None)
-    assert pnl["net_pnl"] == 4.4 and pnl["confirmed_closed"] is True
+    assert pnl["net_pnl"] == 4.2 and pnl["confirmed_closed"] is True
 
 
 class FakeTerminal:

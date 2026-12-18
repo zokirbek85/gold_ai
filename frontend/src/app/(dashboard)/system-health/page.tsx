@@ -25,7 +25,7 @@ export default function SystemHealthPage() {
       <StatCard label="Scalp last signal" value={scalp.data?.last_signal?.direction ?? "—"} sub={scalp.data?.last_signal?.bar_time ?? "No new signal"} icon={<Radio className="w-4 h-4" />} />
       <StatCard label="Open / floating P&L" value={`${scalp.data?.open_positions ?? 0} / $${Number(scalp.data?.floating_pnl_usd ?? 0).toFixed(2)}`} sub={`Trailing active: ${scalp.data?.trailing_active ? "Yes" : "No"}`} icon={<Database className="w-4 h-4" />} />
       <StatCard label="Realized paper P&L" value={`$${Number(scalp.data?.realized_pnl_usd ?? 0).toFixed(2)}`} sub={`Last execution: ${scalp.data?.last_execution?.status ?? "—"}`} icon={<Activity className="w-4 h-4" />} />
-      <StatCard label="Exness DEMO" value={demo.data?.account?.verified_demo ? "Verified demo" : "Not verified"} sub={`${demo.data?.account?.server ?? "No demo heartbeat"} · LIVE OFF`} icon={<Wifi className="w-4 h-4" />} />
+      <StatCard label="Exness DEMO" value={demo.data?.connected ? "Connected" : demo.data?.arming?.reason ?? "Disconnected"} sub={`${demo.data?.account?.server ?? "No verified demo"} · LIVE OFF`} icon={<Wifi className="w-4 h-4" />} />
     </div>
     <Card><div className="p-5 space-y-4">
       <CardHeader icon={<Radio className="w-4 h-4" />} title="Readiness checks" />
@@ -34,7 +34,7 @@ export default function SystemHealthPage() {
       <div className="flex justify-between gap-4"><span className="text-sm">Order execution</span><State ok={false} text={exec.data?.reason ?? "Adapter tekshirilmagan; order yuborilmaydi"} /></div>
       <div className="flex justify-between gap-4 border-t border-[var(--border)] pt-3"><span className="text-sm">M1/M5 paper cycle</span><State ok={scalp.data?.status === "running"} text={scalp.data?.last_error ?? scalp.data?.status ?? "Waiting for scheduler"} /></div>
       <div className="text-xs text-[var(--muted)]">Daily/weekly limits 1% / 3% · last signal {scalp.data?.last_signal?.bar_time ?? "—"} · last run {scalp.data?.last_run ?? "—"}</div>
-      <div className="flex justify-between gap-4 border-t border-[var(--border)] pt-3"><span className="text-sm">Demo broker orders</span><State ok={!!exec.data?.order_execution_available} text={demo.data?.last_execution?.status ?? "No verified broker execution"} /></div>
+      <div className="flex justify-between gap-4 border-t border-[var(--border)] pt-3"><span className="text-sm">Demo broker orders</span><State ok={!!exec.data?.order_execution_available} text={`${demo.data?.last_broker_order?.status ?? demo.data?.last_execution?.status ?? "No broker order"} · ${demo.data?.last_error ?? "No execution error"}`} /></div>
       <div className="text-xs text-[var(--muted)]">Trailing server protection: {demo.data?.trailing?.managed?.filter((p: any) => p.protected).length ?? 0} acknowledged / {demo.data?.trailing?.managed?.length ?? 0} monitored</div>
     </div></Card>
   </div>;

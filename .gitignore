@@ -23,5 +23,7 @@ frontend/out/
 # Misc
 .DS_Store
 *.log
+reports/g14_mt5_*.json
+reports/mt5_demo_validation.json
 dev.db
 tmp_debug.py
