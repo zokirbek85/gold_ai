@@ -70,13 +70,13 @@ class TestRiskCalculator:
 
 class TestDailyRiskTracker:
     def setup_method(self):
-        # Use tracker without Redis — all checks should pass (fail-open)
+        # Missing risk state must block trading (fail-closed).
         self.tracker = DailyRiskTracker(redis_client=None)
 
-    def test_can_trade_no_redis(self):
+    def test_can_trade_no_redis_fails_closed(self):
         result = self.tracker.can_trade("test", 10000.0, "XAUUSD")
-        assert result["allowed"] is True
-        assert result["reasons"] == []
+        assert result["allowed"] is False
+        assert any("Redis disconnected" in reason for reason in result["reasons"])
 
     def test_status_no_redis(self):
         result = self.tracker.status("test", 10000.0)

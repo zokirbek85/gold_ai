@@ -19,10 +19,10 @@ from typing import Any, Dict, Optional
 log = logging.getLogger(__name__)
 
 # Defaults — overridable per account
-MAX_DAILY_LOSS_PCT: float = 0.03    # 3% of account
-MAX_WEEKLY_LOSS_PCT: float = 0.06   # 6% of account
-MAX_OPEN_TRADES: int = 5
-MAX_CORRELATED_TRADES: int = 2      # e.g. XAUUSD + XAGUSD at same time
+MAX_DAILY_LOSS_PCT: float = 0.01    # 1% of account
+MAX_WEEKLY_LOSS_PCT: float = 0.03   # 3% of account
+MAX_OPEN_TRADES: int = 1
+MAX_CORRELATED_TRADES: int = 1      # single-position XAUUSD system
 
 
 def _seconds_until_utc_midnight() -> int:
@@ -46,6 +46,7 @@ class DailyRiskTracker:
 
     def __init__(self, redis_client=None) -> None:
         self._r = redis_client
+        self._healthy = redis_client is not None
 
     # ── Internal helpers ──────────────────────────────────────────────────────
 
@@ -59,6 +60,7 @@ class DailyRiskTracker:
             v = self._r.get(key)
             return float(v) if v else 0.0
         except Exception:
+            self._healthy = False
             return 0.0
 
     def _get_int(self, key: str) -> int:
@@ -68,6 +70,7 @@ class DailyRiskTracker:
             v = self._r.get(key)
             return int(v) if v else 0
         except Exception:
+            self._healthy = False
             return 0
 
     def _incr_float(self, key: str, delta: float, ttl: int) -> None:
@@ -137,13 +140,17 @@ class DailyRiskTracker:
     ) -> Dict[str, Any]:
         """
         Returns: {"allowed": bool, "reasons": List[str], "stats": dict}
-        Passes (allowed=True) when Redis is unavailable.
+        Fails closed when Redis is unavailable or a counter cannot be read.
         """
+        self._healthy = self._r is not None
         reasons: list[str] = []
         daily_pnl  = self._get_float(self._key(account_id, "daily_pnl"))
         weekly_pnl = self._get_float(self._key(account_id, "weekly_pnl"))
         open_count = self._get_int(self._key(account_id, "open_trades"))
         corr_count = self._get_int(self._key(account_id, f"corr:{_corr_group(symbol)}"))
+
+        if not self._healthy:
+            reasons.append("Risk state unavailable: Redis disconnected or counters unreadable")
 
         daily_loss_floor  = -account_balance * max_daily_loss_pct
         weekly_loss_floor = -account_balance * max_weekly_loss_pct
