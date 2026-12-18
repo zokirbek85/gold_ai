@@ -97,11 +97,17 @@ def run_cycle(db, *, now=None, gateway=None):
     """
     now = now or datetime.now(timezone.utc)
     try:
+        from execution.gate import DEMO_BROKER, current_mode
+        mode = current_mode()
         if gateway is None:
-            from execution.mt5_terminal import MT5TerminalGateway
-            gateway = MT5TerminalGateway()
+            if mode == DEMO_BROKER:
+                from execution.mt5_demo_terminal import MT5DemoExecutionAdapter
+                gateway = MT5DemoExecutionAdapter()
+            else:
+                from execution.mt5_terminal import MT5TerminalGateway
+                gateway = MT5TerminalGateway()
         if not gateway.connect():
-            return _health(db, status="safe_stop", last_error="MT5 market data unavailable",
+            return _health(db, status="safe_stop", last_error=getattr(gateway, "last_error", None) or "MT5 market data unavailable",
                            last_run=now.isoformat())
         from execution.mt5 import broker_snapshot
         snap = broker_snapshot(gateway)
@@ -142,14 +148,41 @@ def run_cycle(db, *, now=None, gateway=None):
                        "paper_execution": {"symbol_spec": snap.get("symbol_spec"),
                            "spread_points": snap.get("spread_points"),
                            "commission_per_lot": commission, "spread_price": spread_price}}
-            result = submit_signal(db, payload, now=now.replace(tzinfo=None))
+            if mode == DEMO_BROKER:
+                from execution.demo import submit_signal as submit_demo
+                result = submit_demo(db, gateway,
+                    signal={"direction": sig["direction"], "stop_loss": sig["stop_loss"],
+                            "take_profit": sig["take_profit"]}, signal_key=key,
+                    now=now.replace(tzinfo=None))
+            elif mode == "paper":
+                result = submit_signal(db, payload, now=now.replace(tzinfo=None))
+            else:
+                result = {"status": "signal_only", "reason": "EXECUTION_MODE_NOT_ARMED"}
             generated.append({"timeframe": tf, "bar_time": sig["bar_time"], "signal_key": key,
                               "direction": sig["direction"], "risk": sig["risk_distance"]})
             executed.append(result)
         advanced = tick(db, now=now.replace(tzinfo=None), fetch=False)
+        demo_trailing = None
+        if mode == DEMO_BROKER:
+            from execution.demo import manage_positions, recover_submissions, sync_execution_history
+            demo_recovery = recover_submissions(db, gateway)
+            demo_history = sync_execution_history(db, gateway)
+            demo_trailing = manage_positions(db, gateway)
+        else:
+            demo_recovery = demo_history = None
+        account_info = snap.get("account") or {}
+        demo_account = ({"verified_demo": int(account_info.get("trade_mode", -1)) == 0,
+                         "server": account_info.get("server"), "company": account_info.get("company"),
+                         "currency": account_info.get("currency"), "balance": account_info.get("balance"),
+                         "equity": account_info.get("equity"), "margin": account_info.get("margin"),
+                         "margin_free": account_info.get("margin_free")}
+                        if mode == DEMO_BROKER else None)
         return _health(db, status="running", last_run=now.isoformat(), last_market_update=quote_time,
                        last_signal=generated[-1] if generated else None,
                        last_execution=executed[-1] if executed else None,
+                       demo_trailing=demo_trailing, demo_recovery=demo_recovery,
+                       demo_history=demo_history,
+                       demo_account=demo_account, mode=mode,
                        last_error=None, last_tick=advanced)
     except Exception as exc:
         db.rollback()

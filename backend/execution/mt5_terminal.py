@@ -71,6 +71,7 @@ class MT5TerminalGateway:
             "volume_min": "volume_min", "volume_step": "volume_step", "volume_max": "volume_max",
             "point": "point", "digits": "digits", "trade_contract_size": "trade_contract_size",
             "trade_stops_level": "trade_stops_level", "trade_tick_value": "trade_tick_value",
+            "trade_freeze_level": "trade_freeze_level", "filling_mode": "filling_mode",
         }
         normalized = {target: info.get(source) for target, source in mapping.items()}
         # Some MT5 builds expose only trade_tick_value; use that as loss value.

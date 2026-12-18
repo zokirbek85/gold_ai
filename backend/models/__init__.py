@@ -10,6 +10,7 @@ from models.paper import PaperAccount, PaperTrade
 from models.shadow import ShadowSignal
 from models.broker import BrokerQuote
 from models.system import Downtime, ResearchRun, StrategyStream, SystemState
+from models.execution import ExecutionOrder
 
 __all__ = [
     "User",
@@ -28,4 +29,5 @@ __all__ = [
     "StrategyStream",
     "ResearchRun",
     "PaperTrade",
+    "ExecutionOrder",
 ]

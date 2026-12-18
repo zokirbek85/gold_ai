@@ -86,6 +86,7 @@ def _create_tables() -> None:
     import models.shadow  # additive table: shadow_signals
     import models.broker  # additive table: broker_quotes
     import models.system  # additive tables: system_state, downtime, strategy_streams, research_runs
+    import models.execution  # additive broker execution idempotency ledger
     Base.metadata.create_all(bind=engine)
     _add_missing_columns()
 

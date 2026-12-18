@@ -1,4 +1,5 @@
-"""Read-only execution and MT5 readiness diagnostics."""
+"""Execution diagnostics and authenticated demo control boundaries."""
+import json
 from typing import Any, Dict, Literal, Optional
 
 from fastapi import APIRouter, Depends, Query, Header, HTTPException
@@ -68,9 +69,44 @@ def execution_status(authorization: Optional[str] = Header(None), db: Session = 
     from execution.gate import current_mode
     row = db.query(SystemState).filter(SystemState.key == EMERGENCY_KEY).first()
     stopped = bool(row and row.value == "true")
-    return {"mode": current_mode(), "live_trading": False, "order_execution_available": False,
-            "emergency_stop": stopped, "new_orders_allowed": False,
-            "reason": "No verified MT5 order adapter is installed"}
+    import os
+    demo_armed = current_mode() == "demo_broker" and os.getenv("MT5_DEMO_EXECUTION_ENABLED", "false").lower() in ("1", "true", "yes")
+    health_row = db.query(SystemState).filter_by(key="paper.scalping.health").first()
+    health = json.loads(health_row.value) if health_row and health_row.value else {}
+    from datetime import datetime, timezone
+    heartbeat = health.get("last_run")
+    try:
+        ready = (demo_armed and health.get("status") == "running" and health.get("mode") == "demo_broker" and
+                 health.get("demo_account", {}).get("verified_demo") is True and
+                 (datetime.now(timezone.utc) - datetime.fromisoformat(heartbeat)).total_seconds() <= 90)
+    except (TypeError, ValueError):
+        ready = False
+    return {"mode": current_mode(), "live_trading": False, "order_execution_available": ready,
+            "demo_execution_armed": demo_armed,
+            "emergency_stop": stopped, "new_orders_allowed": bool(ready and not stopped),
+            "reason": "Demo execution requires a verified Exness demo heartbeat"}
+
+
+@router.get("/execution/demo-status")
+def demo_execution_status(authorization: Optional[str] = Header(None), db: Session = Depends(get_db)) -> Dict[str, Any]:
+    """Expose broker-confirmed demo executions and stop state, never credentials."""
+    _require_user(authorization, db)
+    from execution.gate import DEMO_BROKER, current_mode
+    from models.execution import ExecutionOrder
+    from paper.scalping import HEALTH_KEY
+    state = db.query(SystemState).filter_by(key=HEALTH_KEY).first()
+    health = json.loads(state.value) if state and state.value else {}
+    rows = db.query(ExecutionOrder).order_by(ExecutionOrder.created_at.desc()).limit(20).all()
+    return {"mode": current_mode(), "live_trading": False,
+            "demo_mode": current_mode() == DEMO_BROKER,
+            "account": health.get("demo_account"), "heartbeat": health.get("last_run"),
+            "trailing": health.get("demo_trailing"), "last_execution": health.get("last_execution"),
+            "orders": [{"id": r.id, "signal_key": r.signal_key, "symbol": r.symbol,
+                        "direction": r.direction, "volume": r.volume, "status": r.status,
+                        "ticket": r.position_ticket, "stop_loss": r.stop_loss,
+                        "take_profit": r.take_profit, "realized_pnl": r.realized_pnl,
+                        "closed_at": r.closed_at.isoformat() if r.closed_at else None, "error": r.error,
+                        "created_at": r.created_at.isoformat() if r.created_at else None} for r in rows]}
 
 
 @router.get("/execution/scalping-status")

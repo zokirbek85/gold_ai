@@ -3,14 +3,12 @@ Execution modes and the live-trading readiness gate.
 
     SIGNAL_ONLY  signals + Telegram, no positions           (implemented)
     PAPER        virtual positions in paper_trades           (implemented)
-    DEMO_BROKER  broker demo account via a BrokerAdapter     (NOT implemented)
+    DEMO_BROKER  Exness demo account via isolated MT5 adapter (opt-in)
     LIVE         real account                                (NOT implemented, blocked)
 
-Real orders are impossible in this codebase: no BrokerAdapter implementation
-exists and ``assert_live_allowed`` raises unless EVERY readiness check passes,
-one of which is "a broker adapter is implemented and verified". Enabling live
-trading would require code changes, a reviewed adapter, and the explicit
-consent file — a single env flag can never do it.
+Live orders remain impossible: mode LIVE always falls back to SIGNAL_ONLY and
+there is no live adapter. Demo requires separate explicit configuration and
+the adapter independently validates Exness server + account demo trade mode.
 """
 from __future__ import annotations
 
@@ -49,8 +47,10 @@ BROKER_ADAPTERS: Dict[str, type] = {}  # intentionally empty
 
 
 def current_mode() -> str:
-    """Paper is the default; unknown or live requests fail back to signals only."""
+    """Paper is default; only the separately armed demo mode may execute."""
     mode = (os.getenv("TRADING_MODE") or PAPER).lower()
+    if mode == DEMO_BROKER and os.getenv("MT5_DEMO_EXECUTION_ENABLED", "false").lower() in ("1", "true", "yes"):
+        return DEMO_BROKER
     if mode not in IMPLEMENTED_MODES:
         # never escalate on a typo or an unimplemented mode — fall back to the safest mode
         return SIGNAL_ONLY
