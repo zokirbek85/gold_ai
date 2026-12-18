@@ -85,6 +85,11 @@ def set_emergency_stop(payload: EmergencyStopIn,
     else:
         row.value = str(payload.enabled).lower()
     db.commit()
+    try:
+        from services.notify import notify_emergency_stop
+        notify_emergency_stop(payload.enabled)
+    except Exception:
+        pass  # operational state is persisted even when Telegram is unavailable
     return {"enabled": payload.enabled, "updated": True,
             "scope": "blocks new execution; broker-side position close requires an execution adapter"}
 

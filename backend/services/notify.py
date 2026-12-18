@@ -60,6 +60,42 @@ def notify_paper_changes(result: Dict[str, Any], send: Optional[Callable[[str], 
     return len(msgs)
 
 
+def scalp_signal_message(signal: Dict[str, Any]) -> Optional[str]:
+    """Format only an approved deterministic candidate; never claim execution."""
+    if signal.get("direction") not in ("BUY", "SELL"):
+        return None
+    return (f"📡 *XAUUSD {signal['direction']} candidate* · M{signal.get('timeframe')}\n"
+            f"Entry {_f(signal.get('entry'))} · SL {_f(signal.get('stop_loss'))} · TP {_f(signal.get('take_profit'))}\n"
+            f"Net R:R {_f(signal.get('risk_reward_net'))} · M15/H1 filter tasdiqlandi\n"
+            "Signal only — order yuborilmadi.")
+
+
+def notify_scalp_signal(signal: Dict[str, Any], send: Optional[Callable[[str], Any]] = None) -> bool:
+    message = scalp_signal_message(signal)
+    if not message:
+        return False
+    if send is None:
+        from services.telegram_service import broadcast as send
+    try:
+        result = send(message)
+        return True if result is None else bool(result)
+    except Exception:
+        log.exception("Scalping signal notification failed")
+        return False
+
+
+def notify_emergency_stop(enabled: bool, send: Optional[Callable[[str], Any]] = None) -> bool:
+    if send is None:
+        from services.telegram_service import broadcast as send
+    state = "YOQILDI" if enabled else "o'chirildi"
+    try:
+        result = send(f"🛑 *Emergency Stop {state}* — yangi execution bloklandi.")
+        return True if result is None else bool(result)
+    except Exception:
+        log.exception("Emergency stop notification failed")
+        return False
+
+
 def daily_summary_text(db, now: Optional[datetime] = None) -> str:
     from models.signal import Signal
     from paper import service as paper
