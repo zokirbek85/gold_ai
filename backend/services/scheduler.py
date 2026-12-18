@@ -136,6 +136,36 @@ def _paper_tick() -> None:
         db.close()
 
 
+def _scalp_paper_cycle() -> None:
+    from database import SessionLocal
+    from paper.scalping import run_cycle
+    from services.market_service import fetch_and_store
+    from datetime import datetime, timezone
+    db = SessionLocal()
+    try:
+        minute = datetime.now(timezone.utc).minute
+        # Keep the trigger series current; context frames refresh on their
+        # natural close cadence. Failed fetches leave old rows, which the
+        # signal quality gate rejects once stale.
+        frames = [("1", 100)]
+        if minute % 5 == 0: frames.append(("5", 100))
+        if minute % 15 == 0: frames.extend((("15", 100), ("60", 100)))
+        for tf, limit in frames:
+            try:
+                fetch_and_store(db, "XAUUSD", tf, limit=limit)
+            except Exception:
+                db.rollback()
+                log.exception("Scalp candle refresh failed tf=%s", tf)
+        result = run_cycle(db)
+        log.info("M1/M5 paper cycle: status=%s signal=%s execution=%s",
+                 result.get("status"), result.get("last_signal"), result.get("last_execution"))
+    except Exception:
+        db.rollback()
+        log.exception("M1/M5 paper cycle failed closed")
+    finally:
+        db.close()
+
+
 def _resolve_signal_outcomes() -> None:
     from database import SessionLocal
     from services.signal_outcomes import resolve_pending
@@ -267,6 +297,8 @@ def init_scheduler() -> BackgroundScheduler:
         _scheduler.add_job(_tracked("signal_cycle", _signal_cycle), CronTrigger(minute=3), id="signal_cycle", max_instances=1, replace_existing=True)
     if os.getenv("PAPER_TRADING_ENABLED", "true").lower() in ("1", "true", "yes"):
         _scheduler.add_job(_tracked("paper_tick", _paper_tick), IntervalTrigger(minutes=5), id="paper_tick", max_instances=1, replace_existing=True)
+        _scheduler.add_job(_tracked("scalp_paper", _scalp_paper_cycle), IntervalTrigger(minutes=1),
+                           id="scalp_paper", max_instances=1, replace_existing=True)
     _scheduler.add_job(_tracked("signal_outcomes", _resolve_signal_outcomes), IntervalTrigger(minutes=30), id="signal_outcomes",
                        max_instances=1, replace_existing=True)
     _scheduler.add_job(_tracked("news", _refresh_news), IntervalTrigger(minutes=30), id="news", max_instances=1, replace_existing=True)

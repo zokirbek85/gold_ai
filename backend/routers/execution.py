@@ -73,6 +73,14 @@ def execution_status(authorization: Optional[str] = Header(None), db: Session = 
             "reason": "No verified MT5 order adapter is installed"}
 
 
+@router.get("/execution/scalping-status")
+def scalping_status(authorization: Optional[str] = Header(None), db: Session = Depends(get_db)) -> Dict[str, Any]:
+    """Paper automation heartbeat and persisted lifecycle telemetry."""
+    _require_user(authorization, db)
+    from paper.scalping import status
+    return status(db)
+
+
 @router.get("/execution/emergency-stop")
 def emergency_stop_status(authorization: Optional[str] = Header(None), db: Session = Depends(get_db)) -> Dict[str, Any]:
     _require_user(authorization, db)

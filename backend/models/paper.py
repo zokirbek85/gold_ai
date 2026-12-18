@@ -63,6 +63,10 @@ class PaperTrade(Base):
     open_minutes = Column(Integer, default=0)
     last_bar = Column(DateTime, nullable=True)
     data_gap = Column(Boolean, default=False)
+    trailing_active = Column(Boolean, nullable=False, default=False)
+    peak_net_usd = Column(Float, nullable=True)
+    contract_size = Column(Float, nullable=True)
+    commission_per_lot = Column(Float, nullable=True)
     reasons = Column(Text, nullable=True)  # JSON: signal reasons + score components
     created_at = Column(DateTime, default=_utcnow)
     updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow)

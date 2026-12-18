@@ -51,6 +51,9 @@ class Position:
     last_bar: Optional[datetime] = None
     data_gap: bool = False
     open_minutes: int = 0
+    trailing_active: bool = False
+    peak_net_usd: float = 0.0
+    enable_trailing: bool = False
     extra: Dict[str, Any] = field(default_factory=dict)
 
     @property
@@ -106,6 +109,18 @@ def process(pos: Position, bars: Iterable[Dict[str, Any]], rc: RiskConfig, bar_m
             px, reason = c - side * half, "TIME"
         if px is not None:
             _close(pos, px, reason, bar_close, rc)
+        elif pos.status == "OPEN" and pos.enable_trailing:
+            # Paper trailing is expressed in net account currency. Convert the
+            # dollar trail to price distance using the paper contract model.
+            gross = side * (c - pos.fill_price) * rc.contract_size * pos.lots
+            costs = (rc.spread + 2 * rc.slippage) * rc.contract_size * pos.lots + rc.commission_per_lot * pos.lots
+            net = gross - costs
+            pos.peak_net_usd = max(pos.peak_net_usd, net)
+            if pos.peak_net_usd >= 0.50:
+                pos.trailing_active = True
+                distance = 0.25 / max(rc.contract_size * pos.lots, 1e-12)
+                proposed = (c - distance) if side == 1 else (c + distance)
+                pos.stop_loss = max(pos.stop_loss, proposed) if side == 1 else min(pos.stop_loss, proposed)
     return pos
 
 

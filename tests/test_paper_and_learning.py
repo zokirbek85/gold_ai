@@ -71,6 +71,14 @@ class TestPaperBroker:
         p = process(p, later, ZERO, 5, H8)
         assert p.data_gap is True and p.status == "OPEN"
 
+    def test_scalp_trailing_activates_and_only_moves_forward(self):
+        p = _pos(enable_trailing=True, zone_low=99, zone_high=101, stop_loss=99.5, take_profit=110)
+        p = process(p, _bars([(100, 100.1, 99.9, 100), (100, 101.2, 99.9, 101.0)]), ZERO, 5, H8)
+        assert p.status == "OPEN" and p.trailing_active and p.stop_loss > 100
+        stop = p.stop_loss
+        p = process(p, _bars([(101, 101.5, 100.8, 101.4)], start=T0 + timedelta(minutes=10)), ZERO, 5, H8)
+        assert p.stop_loss >= stop
+
     def test_parity_with_backtester(self):
         """Same bars, same single signal → same exit and R in paper and backtest."""
         rows = [(100, 101, 99, 100), (100, 104, 98, 103), (103, 106, 100, 105), (105, 127, 104, 126)]
@@ -156,6 +164,83 @@ class TestPaperService:
         paper_db.commit()
         result = service.submit_signal(paper_db, _signal(), now=T0)
         assert result == {"status": "rejected", "reason": "EMERGENCY_STOP_ACTIVE"}
+
+    def test_scalp_pipeline_idempotency_and_feed_outage(self, paper_db, monkeypatch):
+        from paper import scalping
+        from models.paper import PaperTrade
+        class Gateway:
+            def connect(self): return True
+        monkeypatch.setattr("execution.mt5.broker_snapshot", lambda _: {
+            "quote": {"ask": 4000.01, "bid": 4000.0, "time": __import__("time").time()},
+            "symbol_spec": {"trade_contract_size": 100, "trade_tick_size": 0.01,
+                "trade_tick_value_loss": 0.01, "volume_min": 0.01, "volume_step": 0.01,
+                "volume_max": 100, "point": 0.01}, "spread_points": 1,
+            "commission_per_lot_round_turn": 0.0})
+        def candidate(*a, **kw):
+            if kw["timeframe"] == 5: return {"direction": "NO TRADE"}
+            return {"direction": "BUY", "bar_time": "2026-03-03T08:00:00", "entry": 4000.0,
+                    "stop_loss": 3999.5, "take_profit": 4001.0, "risk_distance": 0.5,
+                    "reasons": ["test"]}
+        monkeypatch.setattr("strategy.scalping.generate", candidate)
+        r = scalping.run_cycle(paper_db, now=T0 + timedelta(minutes=2), gateway=Gateway())
+        assert r["status"] == "running"
+        assert r["last_execution"]["status"] == "pending"
+        assert paper_db.query(PaperTrade).filter_by(strategy="scalping").count() == 1
+        scalping.run_cycle(paper_db, now=T0 + timedelta(minutes=3), gateway=Gateway())
+        assert paper_db.query(PaperTrade).filter_by(strategy="scalping").count() == 1
+        class Down:
+            def connect(self): return False
+        assert scalping.run_cycle(paper_db, now=T0 + timedelta(minutes=4), gateway=Down())["status"] == "safe_stop"
+
+    def test_scalp_complete_paper_fill_trail_and_close(self, paper_db, monkeypatch):
+        from paper import scalping, service
+        from models.candle import Candle
+        from models.paper import PaperTrade
+        monkeypatch.setenv("PAPER_START_BALANCE", "500")
+        class Gateway:
+            def connect(self): return True
+        monkeypatch.setattr("execution.mt5.broker_snapshot", lambda _: {
+            "quote": {"ask": 4000.01, "bid": 4000.0, "time": __import__("time").time()},
+            "symbol_spec": {"trade_contract_size": 100, "trade_tick_size": 0.01,
+                "trade_tick_value_loss": 0.01, "volume_min": 0.01, "volume_step": 0.01,
+                "volume_max": 100, "point": 0.01}, "spread_points": 1,
+            "commission_per_lot_round_turn": 0.0})
+        def candidate(*a, **kw):
+            if kw["timeframe"] == 5: return {"direction": "NO TRADE"}
+            return {"direction": "BUY", "bar_time": "2026-03-03T08:00:00", "entry": 4000.0,
+                    "stop_loss": 3999.5, "take_profit": 4005.0, "risk_distance": 0.5, "reasons": []}
+        monkeypatch.setattr("strategy.scalping.generate", candidate)
+        r = scalping.run_cycle(paper_db, now=T0 + timedelta(minutes=2), gateway=Gateway())
+        assert r["last_execution"]["status"] == "pending"
+        row = paper_db.query(PaperTrade).filter_by(strategy="scalping").one()
+        # Signal bar then three closed M1 bars: next-bar fill, net activation, stop.
+        for ts, op, hi, lo, cl in ((T0, 4000, 4000.1, 3999.9, 4000),
+                                   (T0 + timedelta(minutes=1), 4000, 4000.1, 3999.9, 4000),
+                                   (T0 + timedelta(minutes=2), 4000, 4002, 4000, 4001),
+                                   (T0 + timedelta(minutes=3), 4001, 4001.1, 4000.5, 4000.6)):
+            paper_db.add(Candle(symbol="XAUUSD", timeframe="1", timestamp=ts, open=op, high=hi,
+                                low=lo, close=cl, volume=1))
+        paper_db.commit()
+        # Simulate process restart: the OPEN position and trailing state live in DB.
+        from sqlalchemy.orm import sessionmaker
+        bind = paper_db.get_bind()
+        paper_db.close()
+        recovered = sessionmaker(bind=bind)()
+        result = service.tick(recovered, now=T0 + timedelta(minutes=5), fetch=False)
+        row = recovered.query(PaperTrade).filter_by(strategy="scalping").one()
+        assert result["trades"][0]["status"] == "CLOSED"
+        assert row.exit_reason.startswith("SL") and row.pnl_usd is not None
+        assert row.trailing_active and row.exit_time is not None
+        recovered.close()
+
+    def test_scalp_database_outage_fails_closed(self):
+        from paper.scalping import run_cycle
+        class BrokenDB:
+            def query(self, *a, **kw): raise RuntimeError("database unavailable")
+            def rollback(self): pass
+        class Gateway:
+            def connect(self): return True
+        assert run_cycle(BrokenDB(), now=T0, gateway=Gateway())["status"] == "database_unavailable"
 
 
 # ── health ───────────────────────────────────────────────────────────────────

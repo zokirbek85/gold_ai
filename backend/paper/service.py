@@ -110,11 +110,28 @@ def _limits_block(db: Session, acc: PaperAccount, cfg: Dict[str, float], now: da
     return None
 
 
+def _floating_equity(db: Session, acc: PaperAccount) -> float:
+    """Mark open paper positions against their latest stored trigger candle."""
+    from models.candle import Candle
+    total = acc.balance
+    active = db.query(PaperTrade).filter(PaperTrade.account_id == acc.id, PaperTrade.status == "OPEN").all()
+    for trade in active:
+        tf = "1" if trade.strategy == "scalping" and "|M1|" in trade.signal_key else "5"
+        bar = db.query(Candle).filter(Candle.symbol == "XAUUSD", Candle.timeframe == tf).order_by(Candle.timestamp.desc()).first()
+        if not bar or trade.fill_price is None:
+            continue
+        side = 1 if trade.direction == "BUY" else -1
+        contract = trade.contract_size or 100.0
+        gross = side * (bar.close - trade.fill_price) * contract * trade.lots
+        costs = ((trade.spread + 2 * trade.slippage) * contract + (trade.commission_per_lot or 0)) * trade.lots
+        total += gross - costs
+    return total
+
+
 def submit_signal(db: Session, sig: Dict[str, Any], now: Optional[datetime] = None) -> Dict[str, Any]:
     cfg = _cfg()
     if not cfg["enabled"]:
         return {"status": "disabled"}
-    from strategy.live import position_size
     now = now or _now()
     acc = account(db)
     blocked = _limits_block(db, acc, cfg, now)
@@ -122,20 +139,60 @@ def submit_signal(db: Session, sig: Dict[str, Any], now: Optional[datetime] = No
         return {"status": "rejected", "reason": blocked}
     d = sig["decision"]
     rc = RiskConfig(risk_pct=0.25)
-    hm = (sig.get("strategy_health") or {}).get("risk_multiplier", 1.0) or 1.0
-    from dataclasses import replace
-    pos = position_size(acc.balance, d["risk"] + (d.get("cost") or 0) / 2, replace(rc, risk_pct=rc.risk_pct * hm))
-    if not pos.get("lots"):
-        return {"status": "rejected", "reason": "SIZE_BELOW_MIN_LOT"}
+    supplied = sig.get("paper_execution")
+    if supplied:
+        from execution.risk import RiskPolicy, RiskState, evaluate_order
+        from models.system import SystemState
+        closed = _closed(db, acc)
+        today0 = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        week0 = (now - timedelta(days=now.weekday())).replace(hour=0, minute=0, second=0, microsecond=0)
+        today_pnl = sum(t.pnl_usd or 0 for t in closed if t.exit_time and t.exit_time >= today0)
+        week_pnl = sum(t.pnl_usd or 0 for t in closed if t.exit_time and t.exit_time >= week0)
+        trailing_losses = 0
+        for trade in reversed(closed):
+            if (trade.pnl_usd or 0) >= 0: break
+            trailing_losses += 1
+        equity = _floating_equity(db, acc)
+        state = RiskState(equity=equity, day_start_equity=acc.balance - today_pnl,
+                          week_start_equity=acc.balance - week_pnl, high_water_equity=acc.peak_balance,
+                          open_positions=db.query(PaperTrade).filter(PaperTrade.account_id == acc.id,
+                              PaperTrade.status.in_(["PENDING", "OPEN"])).count(),
+                          trades_today=db.query(PaperTrade).filter(PaperTrade.account_id == acc.id,
+                              PaperTrade.signal_time >= today0).count(), consecutive_losses=trailing_losses,
+                          feed_healthy=True, emergency_stop=bool(db.query(SystemState).filter_by(
+                              key="execution.emergency_stop", value="true").first()))
+        if not supplied.get("symbol_spec") or not supplied["symbol_spec"].get("trade_contract_size"):
+            return {"status": "rejected", "reason": "BROKER_CONTRACT_SIZE_MISSING"}
+        decision = evaluate_order(side=d["action"], entry=d["entry"], stop_loss=d["stop_loss"],
+            state=state, symbol_spec=supplied.get("symbol_spec"),
+            spread_points=(float(supplied.get("spread_points") or 0) +
+                2 * rc.slippage / float(supplied["symbol_spec"].get("point") or 0.01)),
+            commission_per_lot_round_turn=supplied.get("commission_per_lot"),
+            policy=RiskPolicy())
+        if not decision.approved:
+            return {"status": "rejected", "reason": decision.reasons[0], "risk": decision.to_dict()}
+        lots, contract_size, commission = decision.volume, float(supplied["symbol_spec"]["trade_contract_size"]), float(supplied["commission_per_lot"])
+        rc.spread = float(supplied["spread_price"])
+        rc.contract_size = contract_size
+        rc.commission_per_lot = commission
+    else:
+        from strategy.live import position_size
+        hm = (sig.get("strategy_health") or {}).get("risk_multiplier", 1.0) or 1.0
+        from dataclasses import replace
+        pos = position_size(acc.balance, d["risk"] + (d.get("cost") or 0) / 2, replace(rc, risk_pct=rc.risk_pct * hm))
+        if not pos.get("lots"):
+            return {"status": "rejected", "reason": "SIZE_BELOW_MIN_LOT"}
+        lots, contract_size, commission = pos["lots"], rc.contract_size, rc.commission_per_lot
     key = f"{sig['instrument']}|{sig['primary_tf']}|{d['bar_close']}|{d['action']}|{sig['config_hash']}"
     row = PaperTrade(
-        account_id=acc.id, signal_key=key, signal_id=sig.get("id"), strategy="trend_pullback",
+        account_id=acc.id, signal_key=key, signal_id=sig.get("id"),
+        strategy="scalping" if str(sig.get("primary_tf", "")).startswith("M") else "trend_pullback",
         strategy_version=sig["strategy_version"], config_hash=sig["config_hash"], direction=d["action"],
         status="PENDING", regime=d.get("regime"),
         signal_time=datetime.fromisoformat(d["bar_close"]), expires_at=datetime.fromisoformat(d["expires_at"]),
         entry_ref=d["entry"], zone_low=d["entry_zone"]["low"], zone_high=d["entry_zone"]["high"],
-        stop_loss=d["stop_loss"], take_profit=d["take_profit"], risk_per_oz=d["risk"], lots=pos["lots"],
-        spread=rc.spread, slippage=rc.slippage,
+        stop_loss=d["stop_loss"], take_profit=d["take_profit"], risk_per_oz=d["risk"], lots=lots,
+        spread=rc.spread, slippage=rc.slippage, contract_size=contract_size, commission_per_lot=commission,
         reasons=json.dumps({"reasons": d.get("reasons"), "score": d.get("signal_score"),
                             "components": d.get("score_components"), "metrics": d.get("metrics")}, ensure_ascii=False))
     db.add(row)
@@ -144,7 +201,7 @@ def submit_signal(db: Session, sig: Dict[str, Any], now: Optional[datetime] = No
     except IntegrityError:  # same signal already submitted (restart, manual + scheduler run)
         db.rollback()
         return {"status": "duplicate", "signal_key": key}
-    return {"status": "pending", "paper_trade_id": row.id, "lots": pos["lots"], "signal_key": key}
+    return {"status": "pending", "paper_trade_id": row.id, "lots": lots, "signal_key": key}
 
 
 def _to_pos(t: PaperTrade) -> Position:
@@ -153,7 +210,8 @@ def _to_pos(t: PaperTrade) -> Position:
                     take_profit=t.take_profit, risk_per_oz=t.risk_per_oz, lots=t.lots, fill_price=t.fill_price,
                     fill_time=t.fill_time, mfe_r=t.mfe_r or 0.0, mae_r=t.mae_r or 0.0,
                     bars_processed=t.bars_processed or 0, last_bar=t.last_bar, data_gap=bool(t.data_gap),
-                    open_minutes=t.open_minutes or 0)
+                    open_minutes=t.open_minutes or 0, trailing_active=bool(t.trailing_active),
+                    peak_net_usd=t.peak_net_usd or 0.0, enable_trailing=t.strategy == "scalping")
 
 
 def tick(db: Session, now: Optional[datetime] = None, fetch: bool = True, fetch_fn=None) -> Dict[str, Any]:
@@ -177,24 +235,28 @@ def tick(db: Session, now: Optional[datetime] = None, fetch: bool = True, fetch_
             fetch_fn(db, "XAUUSD", BAR_TF, limit=100)
         except Exception:
             db.rollback()
-    bars, rep = clean_candles(load_candles(db, "XAUUSD", BAR_TF, 3000), BAR_MINUTES, now)
-    if bars.empty:
-        return {"status": "no_data"}
-    age = rep.age_minutes or 0
-    records = bars.to_dict("records")
     rc = RiskConfig()
     cfg = StrategyConfig()
-    max_hold = timedelta(minutes=cfg.max_hold_bars * cfg.primary_tf)
-    changed = []
+    changed, age = [], 0.0
     for t in active:
+        tf = "1" if t.strategy == "scalping" and "|M1|" in t.signal_key else BAR_TF
+        minutes = int(tf)
+        bars, rep = clean_candles(load_candles(db, "XAUUSD", tf, 3000), minutes, now)
+        if bars.empty:
+            continue
+        age = rep.age_minutes or 0
+        records = bars.to_dict("records")
+        max_hold = timedelta(minutes=15 if t.strategy == "scalping" else cfg.max_hold_bars * cfg.primary_tf)
         prev_status = t.status
         pos = process(_to_pos(t), records, RiskConfig(spread=t.spread, slippage=t.slippage,
-                                                      commission_per_lot=rc.commission_per_lot,
+                                                      commission_per_lot=t.commission_per_lot or rc.commission_per_lot,
                                                       swap_long=rc.swap_long, swap_short=rc.swap_short,
-                                                      contract_size=rc.contract_size), BAR_MINUTES, max_hold)
+                                                      contract_size=t.contract_size or rc.contract_size), minutes, max_hold)
         for k in ("status", "fill_price", "fill_time", "exit_price", "exit_time", "exit_reason", "r_multiple",
                   "pnl_usd", "costs_usd", "mfe_r", "mae_r", "bars_processed", "last_bar", "data_gap", "open_minutes"):
             setattr(t, k, getattr(pos, k))
+        t.stop_loss = pos.stop_loss
+        t.trailing_active, t.peak_net_usd = pos.trailing_active, pos.peak_net_usd
         if pos.status == "CLOSED" and pos.pnl_usd is not None:
             acc.balance = round(acc.balance + pos.pnl_usd, 2)
             acc.peak_balance = max(acc.peak_balance, acc.balance)

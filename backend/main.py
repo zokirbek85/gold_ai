@@ -46,6 +46,7 @@ def _add_missing_columns() -> None:
     from sqlalchemy import inspect, text
     import models.signal
     import models.shadow
+    import models.paper
     insp = inspect(engine)
     for table in (models.signal.Signal.__table__, models.shadow.ShadowSignal.__table__):
         if not insp.has_table(table.name):
@@ -58,6 +59,14 @@ def _add_missing_columns() -> None:
             with engine.begin() as conn:
                 conn.execute(text(ddl))
             log.info("Schema: added column %s.%s", table.name, col.name)
+    table = models.paper.PaperTrade.__table__
+    if insp.has_table(table.name):
+        existing = {c["name"] for c in insp.get_columns(table.name)}
+        for name, typ in (("trailing_active", "BOOLEAN NOT NULL DEFAULT FALSE"), ("peak_net_usd", "FLOAT"),
+                          ("contract_size", "FLOAT"), ("commission_per_lot", "FLOAT")):
+            if name not in existing:
+                with engine.begin() as conn:
+                    conn.execute(text(f"ALTER TABLE paper_trades ADD COLUMN {name} {typ}"))
     # rows written before the engine column existed: v2 decides on H4 since 2026-10-22, everything else is legacy
     with engine.begin() as conn:
         conn.execute(text("UPDATE signals SET engine = CASE WHEN timeframe = '240' AND created_at >= '2026-10-22' "
