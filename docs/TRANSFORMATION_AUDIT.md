@@ -1,0 +1,36 @@
+# Gold AI transformation audit
+
+Audit date: 2026-12-18  
+Branch: `feat/signal-outcomes` (one local commit ahead of `origin/feat/signal-outcomes` at audit time).  
+The working tree was clean before this audit. No new repository was created.
+
+## Existing system
+
+| Area | Findings |
+|---|---|
+| Frontend | Next.js 15 App Router, React, TypeScript, Tailwind. Existing dashboard includes overview, charts, market, analysis, signals, ML, paper trading, backtesting, performance, journal, news, economic calendar, admin and settings. API client and auth store already exist. |
+| Backend | Primary deployed application is FastAPI under `backend/` (Python 3.11 per Docker/docs), with routers, services, SQLAlchemy models and a separate research strategy package. A second older FastAPI application remains under `src/`; `README.md` still describes that Phase 1 app, so startup and documentation are inconsistent. |
+| AI/ML | Existing feature engineering and sklearn/optional boosted-tree ensemble, training, prediction, feedback/outcome loop, AI analysis, news sentiment and market-regime detection. AI/ML currently contributes analysis/signals; it is not an order authority. |
+| Gold/XAUUSD | XAUUSD is the default instrument throughout market-data, signal, chart, research and paper flows. Twelvedata/Polygon/yfinance provider chain and market watcher support market data. |
+| Signal algorithms | Legacy weighted TA/SMC/ML/news/economic signal service and a newer deterministic `backend/strategy/` engine. The newer live decision flow validates candle quality, spread, news blackout, entry zone, higher-timeframe context and stop/target before returning a signal. Current researched strategy defaults are H4/D1, not M1/M5; short-timeframe scalping has not been validated. |
+| Risk | Existing position sizing and paper risk tracker. `backend/strategy/config.py` still contains generic broker cost assumptions and a 0.5% trade-risk default. `backend/core/risk_tracker.py` defaults to 3% daily / 6% weekly and degrades open when Redis fails. These do not satisfy the requested limits and must not gate execution as-is. |
+| MT5 | `src/market_data/mt5_connector.py` is an optional Python terminal data connector. `mt5/GoldAI_CostFeed.mq5` and `backend/services/broker_costs.py` ingest broker spread/swap/specification telemetry. There is no order placement/modification/close adapter. Exness connectivity and account credentials are not present/verified in this environment. |
+| Backtest/paper | `backend/strategy/backtest.py` provides next-bar, cost-aware single-position simulation and conservative SL/TP handling. `backend/paper/` and paper APIs persist simulated positions/trades and report stats. This is reusable for default BACKTEST/DEMO development. |
+| Database/API | SQLAlchemy models and Alembic migrations; Docker compose documents PostgreSQL + Redis, while older app supports SQLite. FastAPI routers expose market, broker cost-feed, signals, paper, backtest, risk, auth, Telegram, news and ML endpoints. |
+| Telegram | Telegram service/bot and routes exist; bot token/chat ID are environment settings. No external Telegram delivery was tested. |
+| Authentication/configuration | JWT access/refresh flow, role-based routes, password hashing, Pydantic settings and environment-based credentials exist. Defaults in `backend/config.py` include development credentials and must be overridden for deployment. No secrets are copied into this audit. |
+| Dashboard | Existing professional dark/gold UI, chart components, streaming endpoint and performance/backtesting/paper pages are present. Modules requested by the task can be added to the current navigation and pages rather than replacing the interface. |
+| Tests | Pytest suite covers signal engine, risk, paper/learning, broker costs, backtesting, auth/security, data, indicators and frontend has TypeScript build configuration. User explicitly requested tests; tests will be run for changed stages. |
+| Git | Existing history contains substantial signal research, monitoring, broker cost-feed, outcomes and paper dashboard work. Preserve that history and existing user changes. Audit started from a clean working tree. |
+
+## Readiness and constraints
+
+- `backend/execution/gate.py` explicitly implements only signal-only and paper modes. It has no broker adapter, and LIVE readiness fails closed pending extensive paper evidence, healthy strategy state and a separately supplied consent file.
+- No successful connection to an Exness MT5 terminal can be established from this workspace audit. The EA feed is telemetry, not proof of executable trading connectivity.
+- Existing studies document that some candidate strategies did not pass out-of-sample acceptance. M1/M5 scalping therefore must start in backtest/paper mode and must not be presented as validated profitability.
+- The target trailing thresholds ($0.50 net activation and $0.25 distance) need to be checked against live symbol volume/contract size, tick value, spread, commission and minimum lot at runtime. Reject orders when minimum volume exceeds the 0.25% risk cap or when estimated net profit/cost cannot support the requested trail.
+- LIVE order execution remains disabled by default and requires a distinct explicit authorization step. An adapter interface and deterministic safeguards can be prepared and tested with fakes; real order placement must not be claimed without a connected, verified terminal and authorization.
+
+## Transformation direction
+
+Keep the current FastAPI/Next.js/database/research architecture. Extend the execution boundary with an MT5 adapter protocol and runtime broker-spec discovery, add deterministic scalping/risk/trailing services with fail-closed behavior, retain existing backtest and paper services, and expose operational state through the existing API/dashboard. Keep legacy modules until API and UI compatibility is verified. Reconcile the two backend entry points in documentation and deployment as part of integration.
